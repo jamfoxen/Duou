@@ -496,15 +496,21 @@ class GradeTable extends StatelessWidget {
               Container(
                 color: r.isNew ? C.paleYellow : null,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(children: [
-                  Expanded(child: Text(r.subject, style: body(15, weight: FontWeight.w700))),
-                  Text(r.marks, style: body(14, weight: FontWeight.w500, color: r.isNew ? C.ink : C.muted)),
-                  if (r.isNew) Text('  new', style: body(12, weight: FontWeight.w700, color: C.amberText)),
-                  SizedBox(
-                    width: 48,
-                    child: Text(r.average,
-                        textAlign: TextAlign.right, style: body(15, weight: FontWeight.w700, color: C.cobalt)),
+                // Label and values share the width and wrap, so long text never squeezes a column to one letter.
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(flex: 2, child: Text(r.subject, style: body(15, weight: FontWeight.w700))),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 3,
+                    child: Text(r.marks, style: body(14, weight: FontWeight.w500, color: r.isNew ? C.ink : C.muted)),
                   ),
+                  if (r.isNew) Text('  new', style: body(12, weight: FontWeight.w700, color: C.amberText)),
+                  if (r.average.isNotEmpty)
+                    Container(
+                      constraints: const BoxConstraints(maxWidth: 120),
+                      padding: const EdgeInsets.only(left: 10),
+                      child: Text(r.average, style: body(15, weight: FontWeight.w700, color: C.cobalt)),
+                    ),
                 ]),
               ),
             const SizedBox(height: 6),
