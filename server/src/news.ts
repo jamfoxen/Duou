@@ -79,34 +79,41 @@ interface Candidate {
   link: string;
 }
 
+// A verdict for every entry, not a list of keepers: asked for a list, small models listed misses too, reason "Not about X".
+const VERDICTS = {
+  type: "object",
+  properties: {
+    verdicts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { n: { type: "integer" }, fits: { type: "boolean" }, reason: { type: "string" } },
+        required: ["n", "fits", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["verdicts"],
+  additionalProperties: false,
+};
+/** The entries a verdicts answer says fit, with its reasons. */
+export function kept<T>(text: string, entries: T[]) {
+  const verdicts = (JSON.parse(text) as { verdicts?: { n: number; fits: boolean; reason: string }[] }).verdicts ?? [];
+  return verdicts.flatMap(({ n, fits, reason }) => (fits === true && entries[n] ? [{ ...entries[n], reason }] : []));
+}
+
 /** Haiku reads the embedding shortlist and keeps only real matches. */
 async function confirm(client: Anthropic, pairs: Candidate[]) {
   if (!pairs.length) return [];
   const list = pairs.map((p, i) => `${i}. Topic: ${p.topic}${p.notes ? ` (they said: ${p.notes})` : ""}\n   Article: ${p.title}. ${p.summary.slice(0, 200)}`).join("\n");
   const text = await smallJson(client, "news", {
     system:
-      "You filter a news feed for one person. Keep an article only if it is clearly about the topic they follow, not merely the same field, and fits what they said about it. reason: under 12 words, why it fits.",
+      "You filter a news feed for one person. Judge every numbered article: fits is true only if it is clearly about the topic they follow, not merely the same field or a passing mention, and fits what they said about it. Most articles don't fit. reason: under 12 words, why it fits (or doesn't).",
     input: list,
-    maxTokens: 2048,
-    schema: {
-      type: "object",
-      properties: {
-        matches: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: { n: { type: "integer" }, reason: { type: "string" } },
-            required: ["n", "reason"],
-            additionalProperties: false,
-          },
-        },
-      },
-      required: ["matches"],
-      additionalProperties: false,
-    },
+    maxTokens: 4096,
+    schema: VERDICTS,
   });
-  const picked = (JSON.parse(text) as { matches?: { n: number; reason: string }[] }).matches ?? [];
-  return picked.flatMap(({ n, reason }) => (pairs[n] ? [{ ...pairs[n], reason }] : []));
+  return kept(text, pairs);
 }
 
 // MiniLM scored a real hit ("Claude Opus 5.5" vs "new AI model releases") at 0.24 and a miss (MacBook) at 0.25: keep it loose, Haiku decides.
@@ -143,12 +150,6 @@ async function articleText(url: string) {
   }
 }
 
-const VERIFY = {
-  type: "object",
-  properties: { keep: { type: "array", items: { type: "object", properties: { n: { type: "integer" }, reason: { type: "string" } }, required: ["n", "reason"], additionalProperties: false } } },
-  required: ["keep"],
-  additionalProperties: false,
-};
 
 /** Second look, at the articles themselves: does each really cover the topic the way its reader asked? */
 async function verify(client: Anthropic, found: Awaited<ReturnType<typeof confirm>>) {
@@ -160,12 +161,12 @@ async function verify(client: Anthropic, found: Awaited<ReturnType<typeof confir
       const text = await smallJson(client, "news", {
         system:
           "You check news matches for one person before they get a notification. Each entry has the topic they follow, what they said they want from it (wants, may be empty) and the article's text (or its summary when the page couldn't be read). " +
-          "Keep an entry only if the article itself is mainly about the topic and fits what they want: if they asked for only some kind of news (like only releases), drop everything else, however related. reason: under 12 words, why it fits.",
+          "Judge every entry: fits is true only if the article itself is mainly about the topic and fits what they want: if they asked for only some kind of news (like only releases), everything else doesn't fit, however related. reason: under 12 words.",
         input: JSON.stringify(batch.map((f, n) => ({ n, topic: f.topic, wants: f.notes, title: f.title, text: texts.get(f.link) || f.summary }))),
         maxTokens: 1500,
-        schema: VERIFY,
+        schema: VERDICTS,
       });
-      for (const { n, reason } of (JSON.parse(text) as { keep?: { n: number; reason: string }[] }).keep ?? []) if (batch[n]) out.push({ ...batch[n], reason: reason || batch[n].reason });
+      out.push(...kept(text, batch));
     } catch (e) {
       console.warn("[news] article check failed, keeping the headline matches", e instanceof Error ? e.message : e);
       out.push(...batch);
@@ -183,7 +184,7 @@ async function record(found: Awaited<ReturnType<typeof confirm>>) {
     if (row) fresh.push(m);
   }
   for (const userId of new Set(fresh.map((m) => m.userId))) {
-    const mine = fresh.filter((m) => m.userId === userId);
+    const mine = [...new Map(fresh.filter((m) => m.userId === userId).map((m) => [m.itemId, m])).values()]; // an article two topics matched is one piece of news
     const more = mine.length > 1 ? ` (+${mine.length - 1} more)` : "";
     void notify(userId, mine[0]!.title, `${mine[0]!.reason}${more}`, { kind: "news" });
   }
@@ -229,6 +230,11 @@ export async function follow(client: Anthropic, userId: string, topic: string, f
     await sql()`insert into feeds (user_id, url) values (${userId}, ${url}) on conflict do nothing`;
   }
   const [vec] = await embed([topic]);
+  // "new Claude model release" and "new Claude model release (only launches)" are one topic: update it, don't add another.
+  const same = (await sql()<{ topic: string; embedding: number[] }[]>`select topic, embedding from interests where user_id = ${userId}`).find(
+    (t) => cosine(t.embedding, vec!) > 0.9,
+  );
+  if (same) topic = same.topic;
   const [row] = await sql()<{ topic: string; notes: string }[]>`insert into interests (user_id, topic, embedding, notes) values (${userId}, ${topic}, ${vec!}, ${notes ?? ""})
     on conflict (user_id, lower(topic)) do update set notes = coalesce(${notes ?? null}::text, interests.notes) returning topic, notes`;
   // shortcut: compares in Node (a few hundred items x 384 floats); move to pgvector if items run into the tens of thousands.
@@ -248,9 +254,10 @@ export async function unfollow(userId: string, topic: string) {
 export async function news(userId: string) {
   const [matches, topics] = await Promise.all([
     sql()<{ title: string; link: string; source: string; topic: string; reason: string; at: string }[]>`
-      select i.title, i.link, i.source, m.topic, m.reason, m.created_at::text as at
-      from news_matches m join news_items i on i.id = m.item_id
-      where m.user_id = ${userId} order by m.created_at desc limit 40`,
+      select * from (select distinct on (m.item_id) i.title, i.link, i.source, m.topic, m.reason, m.created_at::text as at
+        from news_matches m join news_items i on i.id = m.item_id
+        where m.user_id = ${userId} order by m.item_id, m.created_at desc) one_per_article
+      order by at desc limit 40`,
     sql()<{ topic: string }[]>`select topic from interests where user_id = ${userId} order by created_at`,
   ]);
   return { topics: topics.map((t) => t.topic), matches: [...matches] };

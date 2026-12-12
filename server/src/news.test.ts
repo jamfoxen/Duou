@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cosine, parseFeed } from "./news.ts";
+import { cosine, kept, parseFeed } from "./news.ts";
 
 test("parses RSS with CDATA, escaped HTML and entities", () => {
   const xml = `<rss><channel><title>Feed</title>
@@ -35,4 +35,9 @@ test("pageText keeps the article and drops scripts and page chrome", async () =>
   const { pageText } = await import("./news.ts");
   const html = `<html><body><nav>Home Blog</nav><article><h1>Claude 6 is out</h1><script>track()</script><p>Anthropic released &amp; shipped it.</p></article><footer>©</footer></body></html>`;
   assert.equal(pageText(html), "Claude 6 is out Anthropic released & shipped it.");
+});
+
+test("only articles judged to fit are kept, whatever else the model lists", () => {
+  const text = JSON.stringify({ verdicts: [{ n: 0, fits: false, reason: "Not about a model launch" }, { n: 1, fits: true, reason: "Opus 6 is out" }, { n: 9, fits: true, reason: "no such entry" }] });
+  assert.deepEqual(kept(text, [{ t: "netbooks" }, { t: "opus" }]), [{ t: "opus", reason: "Opus 6 is out" }]);
 });
