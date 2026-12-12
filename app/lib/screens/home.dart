@@ -7,6 +7,7 @@ import '../mascot.dart';
 import '../push.dart';
 import '../state.dart';
 import '../theme.dart';
+import '../update.dart';
 import 'chat.dart';
 import 'memory.dart';
 import 'settings.dart';
@@ -113,6 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
+                  const UpdatePill(),
                 ],
               ),
             ),

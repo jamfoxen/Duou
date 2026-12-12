@@ -13,8 +13,10 @@ api=${DUOU_API:-https://duou.appajames.com}
 # ccache in PATH makes Flutter's native build hooks call ccache as the compiler, which fails.
 export PATH="$HOME/development/flutter/bin:$(tr ':' '\n' <<<"$PATH" | grep -v ccache | paste -sd:)"
 
-pc() { flutter build linux --release -t lib/desktop.dart --dart-define=DUOU_API="$api"; }
-apk() { flutter build apk --release --dart-define=DUOU_API="$api"; }
+# The build's id, which the version file and the apps' Update button compare: the commit, marked when built from uncommitted changes.
+build="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . || echo -dirty)"
+pc() { flutter build linux --release -t lib/desktop.dart --dart-define=DUOU_API="$api" --dart-define=DUOU_BUILD="$build"; }
+apk() { flutter build apk --release --dart-define=DUOU_API="$api" --dart-define=DUOU_BUILD="$build"; }
 
 case ${1:-} in
   pc) pc ;;
@@ -25,8 +27,7 @@ case ${1:-} in
     out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
     tar -czf "$out/duou-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
     cp build/app/outputs/flutter-apk/app-release.apk "$out/duou.apk"
-    # The version the installer compares: the commit, marked when built from uncommitted changes.
-    echo "$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . || echo -dirty) $(date +%F)" > "$out/version"
+    echo "$build $(date +%F)" > "$out/version"
     ssh "${DUOU_RELEASE_TO%%:*}" "mkdir -p '${DUOU_RELEASE_TO#*:}'"
     scp -q "$out/duou-linux-x64.tar.gz" "$out/duou.apk" "$out/version" "$DUOU_RELEASE_TO/"
     echo "Released $(cat "$out/version"). Install or update with: curl -fsSL $api/install.sh | bash"

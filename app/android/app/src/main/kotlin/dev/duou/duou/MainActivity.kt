@@ -12,6 +12,9 @@ import android.provider.ContactsContract.CommonDataKinds.Phone as P
 import android.telephony.SmsManager
 import android.content.Intent
 import android.provider.AlarmClock
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -152,6 +155,18 @@ class MainActivity : FlutterActivity() {
                     .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                     .apply { label?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it) } })
                 return "Timer started for $seconds seconds."
+            }
+            "install_apk" -> {
+                // Android asks once whether Duou may install apps; after that it shows its own install screen.
+                if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return "allow"
+                }
+                val apk = File(cacheDir, "update.apk")
+                File(a["path"] as? String ?: throw IllegalArgumentException("path is required")).copyTo(apk, overwrite = true)
+                val uri = FileProvider.getUriForFile(this, "$packageName.update", apk)
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             "dismiss_timer" -> clock(Intent(AlarmClock.ACTION_DISMISS_TIMER))
             "show_timers" -> clock(Intent(AlarmClock.ACTION_SHOW_TIMERS))

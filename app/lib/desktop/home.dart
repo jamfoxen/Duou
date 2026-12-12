@@ -6,6 +6,7 @@ import '../components.dart';
 import '../mascot.dart';
 import '../state.dart';
 import '../theme.dart';
+import '../update.dart';
 import 'sidebar.dart';
 import 'window_frame.dart';
 
@@ -138,6 +139,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                             ),
                           ),
                           if (h != null && h.done.isNotEmpty) _awayPill(h),
+                          const UpdatePill(),
                         ],
                       ),
                       const SizedBox(height: 22),
