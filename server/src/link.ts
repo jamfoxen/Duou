@@ -168,6 +168,13 @@ export async function pcBash(userId: string, chatId: string, cmd: string, timeou
   return { text: r.text || "(no output)", error: !r.ok };
 }
 
+/** A watcher's check on the user's PC, with no one to ask: null when no PC has Duou open. */
+export async function pcCheck(userId: string, cmd: string, timeoutSec: number) {
+  const s = online(userId).filter((x) => x.device.kind === "pc").at(-1);
+  if (!s) return null;
+  return command(s, { action: "bash", command: cmd, timeout: timeoutSec }, timeoutSec * 1000 + 15_000);
+}
+
 /** Opens an app, a link or a file on the PC, without computer use. Its own rule, asked each time when it's ask_first. */
 export async function pcOpen(userId: string, chatId: string, input: { app?: string; target?: string }, rule: Rule, ask: Ask) {
   const s = pickPc(userId, chatId);

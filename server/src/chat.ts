@@ -223,15 +223,24 @@ export function costCents(model: string, u: Anthropic.Beta.BetaUsage) {
   return tokens / 1_000_000 + searches;
 }
 
+/** "/temp /computer open Spotify" → found {temp, computer}, rest "open Spotify". */
+export function leadingCommands(message: string) {
+  const found = new Set<string>();
+  let rest = message.trim();
+  for (let m; (m = rest.match(/^\/(temp|computer)(?:\s+|$)/i)); rest = rest.slice(m[0].length)) found.add(m[1]!.toLowerCase());
+  return { found, rest };
+}
+
 /** Runs one turn to the end, even if the phone drops off. Returns the answer's headline, if any. */
 export async function runTurn(client: Anthropic, user: User, req: TurnRequest, send: Send, signal: AbortSignal) {
-  // Commands: /temp keeps nothing of the chat once it's closed.
-  const temp = /^\/temp(\s|$)/i.test(req.message.trim());
-  if (temp) req = { ...req, message: req.message.trim().slice(5).trim() };
+  // Commands, any number in any order at the start: /temp keeps nothing of the chat once it's closed.
+  const { found, rest } = leadingCommands(req.message);
+  const temp = found.has("temp");
   // /computer: the task goes to the computer agent, so it isn't done with curl or the sandbox's browser instead. Saved as typed.
-  const computer = /^\/computer(\s|$)/i.test(req.message.trim());
+  const computer = found.has("computer");
+  if (temp) req = { ...req, message: computer ? `/computer ${rest}` : rest };
   const said = computer
-    ? `[/computer] Do this on the user's PC with use_computer: hand the whole task to your computer agent. Don't do it with bash, curl, web tools or the sandbox browser.\n\n${req.message.trim().slice(9).trim()}`
+    ? `[/computer] Do this on the user's PC with use_computer: hand the whole task to your computer agent. Don't do it with bash, curl, web tools or the sandbox browser.\n\n${rest}`
     : req.message;
   const files = attachmentBlocks(req.attachments); // reject unsupported files before anything is created
   const offset = req.context?.now?.match(/([+-])(\d{2}):(\d{2})$/);
@@ -559,6 +568,14 @@ async function runTool(
       case "watch": {
         const what = clip(str(input.title), 40) || "a watcher";
         step(input.action === "delete" ? "Stopping a watcher" : input.action === "update" ? `Changing ${what}` : input.kind === "task" ? `Scheduling ${what}` : `Watching ${what}`);
+        // Checks on the PC run unattended later, so the "Use my computer" rule is asked about once, now.
+        if (input.on_pc === true && input.action !== "delete") {
+          const rule = (await settings(user.id)).permissions["Use my computer"] ?? "ask_first";
+          if (rule === "never") return { text: "The user's rules say never to use their computer. Tell them it's off in Settings → Permissions.", error: true };
+          const detail = `Check every ${Number(input.every_minutes) || "few"} min with:\n${str(input.run)}${input.then ? `\n\nThen: ${str(input.then)}` : ""}`;
+          if (rule === "ask_first" && !(await askPhone(user.id, chatId, call.id, `Watch ${what} on your PC?`, detail, send, signal)))
+            return { text: "The user said no. Nothing was set up.", error: true };
+        }
         return { text: await watchTool(user.id, input), error: false };
       }
       case "set_reminder": {

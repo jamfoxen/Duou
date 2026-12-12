@@ -221,6 +221,9 @@ create table if not exists watchers (
   created_at timestamptz not null default now()
 );
 create index if not exists watchers_due on watchers (next_at);
+-- Waiting on the PC: the check (or task) runs on the user's PC, and then_do is carried out there once the criteria are met.
+alter table watchers add column if not exists on_pc boolean not null default false;
+alter table watchers add column if not exists then_do text not null default '';
 
 -- What watchers told the user, for the Home brief.
 create table if not exists watch_alerts (

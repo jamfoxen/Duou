@@ -200,7 +200,7 @@ More about running and tuning the server: [server/README.md](server/README.md).
 - [ ] Self-hosted models (Ollama, vLLM and other OpenAI-compatible servers)
 - [ ] Duous talking to each other: "when is Ana free to go shopping?" and your Duou asks Ana's, sharing only what
   the question needs, with each person choosing whose Duous may reach theirs
-- [ ] Waiting on your PC: "when this download finishes, move it to Projects and run the tests"
+- [x] Waiting on your PC: "when this download finishes, move it to Projects and run the tests"
 
 ## Status
 

@@ -5,6 +5,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { isOwner } from "./auth.ts";
 import { sql, type User } from "./db.ts";
 import { notify } from "./push.ts";
+import { pcCheck } from "./link.ts";
 import { bash } from "./sandbox.ts";
 import { smallJson } from "./small.ts";
 
@@ -20,9 +21,14 @@ export interface Watcher {
   next_at: Date;
   last_output: string | null;
   last_error: string | null;
+  /** The check, or the task, runs on the user's PC. */
+  on_pc: boolean;
+  /** What to do, as a request, once a script's criteria are met; then the watcher is done. */
+  then_do: string;
 }
 
 const MIN_EVERY = { script: 5, task: 30 };
+const MIN_EVERY_PC = 1; // a check on the user's own PC costs nothing on the server: a finished download is noticed within a minute
 const MAX_PER_USER = 30;
 const KEEP_OUTPUT = 8000;
 
@@ -42,10 +48,18 @@ export async function watchTool(userId: string, input: Record<string, unknown>):
   if (action === "update") {
     const [w] = await sql()<Watcher[]>`select * from watchers where id = ${uuid(input.id)} and user_id = ${userId}`;
     if (!w) throw new Error("No watcher with that id. Check the ids in the context block.");
-    const next = { ...w, title: str(input.title) || w.title, run: str(input.run) || w.run, criteria: input.criteria == null ? w.criteria : str(input.criteria) };
+    const next = {
+      ...w,
+      title: str(input.title) || w.title,
+      run: str(input.run) || w.run,
+      criteria: input.criteria == null ? w.criteria : str(input.criteria),
+      on_pc: typeof input.on_pc === "boolean" ? input.on_pc : w.on_pc,
+      then_do: input.then == null ? w.then_do : str(input.then),
+    };
     const everyMin = every === undefined ? w.every_min : every || null;
-    checkWatch(next.kind, next.run, everyMin);
+    checkWatch(next.kind, next.run, everyMin, next.on_pc, next.then_do);
     await sql()`update watchers set title = ${next.title}, run = ${next.run}, criteria = ${next.criteria}, every_min = ${everyMin},
+      on_pc = ${next.on_pc}, then_do = ${next.then_do},
       once = ${typeof input.once === "boolean" ? input.once : w.once}, next_at = ${at ?? w.next_at},
       last_output = ${next.run === w.run ? w.last_output : null}, last_error = null
       where id = ${w.id}`;
@@ -55,19 +69,22 @@ export async function watchTool(userId: string, input: Record<string, unknown>):
   const kind = input.kind === "task" ? "task" : input.kind === "script" ? "script" : null;
   const title = str(input.title).slice(0, 100), run = str(input.run);
   if (!kind || !title) throw new Error("kind (script or task) and title are required");
-  checkWatch(kind, run, every ?? null);
+  const onPc = input.on_pc === true, then = str(input.then);
+  checkWatch(kind, run, every ?? null, onPc, then);
   const [{ n }] = await sql()<{ n: number }[]>`select count(*)::int as n from watchers where user_id = ${userId}`;
   if (n >= MAX_PER_USER) throw new Error(`The user has ${MAX_PER_USER} watchers already. Ask which to delete first.`);
-  const [row] = await sql()<{ id: string }[]>`insert into watchers (user_id, title, kind, run, criteria, every_min, once, next_at)
-    values (${userId}, ${title}, ${kind}, ${run}, ${str(input.criteria)}, ${every || null}, ${input.once === true}, ${at ?? new Date()})
+  const [row] = await sql()<{ id: string }[]>`insert into watchers (user_id, title, kind, run, criteria, every_min, once, next_at, on_pc, then_do)
+    values (${userId}, ${title}, ${kind}, ${run}, ${str(input.criteria)}, ${every || null}, ${input.once === true || !!then}, ${at ?? new Date()}, ${onPc}, ${then})
     returning id`;
   return `Created (id ${row!.id}).${at ? "" : " The first run is now: the result shows up within a minute."}`;
 }
 
-export function checkWatch(kind: "script" | "task", run: string, every: number | null) {
+export function checkWatch(kind: "script" | "task", run: string, every: number | null, onPc = false, then = "") {
   if (!run) throw new Error("run is required: the bash command for a script, the request for a task");
   if (kind === "script" && !every) throw new Error("A script needs every_minutes");
-  if (every !== null && !(every >= MIN_EVERY[kind])) throw new Error(`every_minutes must be at least ${MIN_EVERY[kind]} for a ${kind}`);
+  if (then && kind !== "script") throw new Error("then is for a script: what to do once its criteria are met");
+  const min = onPc && kind === "script" ? MIN_EVERY_PC : MIN_EVERY[kind];
+  if (every !== null && !(every >= min)) throw new Error(`every_minutes must be at least ${min} for a ${kind}${onPc ? " on the PC" : ""}`);
   if (every !== null && every > 60 * 24 * 31) throw new Error("every_minutes can be at most a month");
 }
 
@@ -80,7 +97,7 @@ export async function watcherLines(userId: string) {
   return rows.map((w) => {
     const when = w.every_min ? `every ${w.every_min} min` : "once";
     const next = w.next_at.toISOString().slice(0, 16).replace("T", " ");
-    const extra = [w.criteria && `alert when: ${w.criteria}`, w.once && "stops after its first alert", w.last_error && `last run failed: ${w.last_error.slice(0, 160)}`];
+    const extra = [w.on_pc && "runs on the user's PC", w.criteria && `alert when: ${w.criteria}`, w.then_do && `then: ${w.then_do.slice(0, 300)}`, w.once && "stops after its first alert", w.last_error && `last run failed: ${w.last_error.slice(0, 160)}`];
     return `[${w.id}] ${w.title} (${w.kind}, ${when}, next ${next} UTC). ${w.kind === "script" ? "Command" : "Request"}: ${w.run.slice(0, 300)}${extra.filter(Boolean).map((e) => `. ${e}`).join("")}`;
   });
 }
@@ -97,7 +114,7 @@ You get the watcher's title, what the user wants to hear about (criteria), the p
 alert is true only when the new output meets the criteria (or, with no criteria, holds a change the user would clearly want to know about). Changes in timestamps, counters, ads, ordering or formatting are not worth it. On the first check there is nothing to compare: alert only if it already meets the criteria.
 message: under 20 words, what changed, with the specifics (a price, a version, a name). Empty when not alerting.`;
 
-type RunTurn = (user: User, chatMessage: string, onChat: (chatId: string) => void) => Promise<string>;
+type RunTurn = (user: User, chatMessage: string, onChat: (chatId: string) => void, where?: "cloud" | "pc") => Promise<string>;
 
 const running = new Set<string>();
 
@@ -112,17 +129,19 @@ export async function runWatcher(client: Anthropic, w: Watcher, runTurn: RunTurn
   if (w.kind === "task") {
     let chatId = "";
     const ask = `[A scheduled task the user set up earlier, "${w.title}". They aren't watching this chat: answer for a notification.]\n${w.run}${w.criteria ? `\nWhat they care about: ${w.criteria}` : ""}`;
-    const headline = await runTurn(user, ask, (id) => (chatId = id)).catch((e) => {
+    const headline = await runTurn(user, ask, (id) => (chatId = id), w.on_pc ? "pc" : "cloud").catch((e) => {
       failed = e instanceof Error ? e.message : String(e);
       return "";
     });
     await alert(w, headline || "I couldn't finish this one. Open the chat to see how far I got.", chatId);
     alerted = true;
   } else {
-    const r = await bash(w.user_id, w.run, 120);
-    if (r.code !== 0) failed = `exit ${r.code}: ${r.output.slice(-300)}`;
+    const r = w.on_pc ? await pcCheck(w.user_id, w.run, 120) : await bash(w.user_id, w.run, 120);
+    // The PC is off or Duou is closed there: nothing to judge, try again next time.
+    if (!r) return void (await sql()`update watchers set next_at = now() + make_interval(mins => ${w.every_min}) where id = ${w.id}`);
+    if ("ok" in r ? !r.ok : r.code !== 0) failed = "ok" in r ? r.text.slice(-300) : `exit ${r.code}: ${r.output.slice(-300)}`;
     else {
-      output = r.output.slice(-KEEP_OUTPUT);
+      output = ("ok" in r ? r.text : r.output).slice(-KEEP_OUTPUT);
       if (output !== w.last_output) {
         const text = await smallJson(client, "sensitive", {
           system: JUDGE_SYSTEM,
@@ -132,7 +151,17 @@ export async function runWatcher(client: Anthropic, w: Watcher, runTurn: RunTurn
           owner: user.owner,
         });
         const j = JSON.parse(text) as { alert?: boolean; message?: string };
-        if (j.alert) {
+        if (j.alert && w.then_do) {
+          // Waited long enough: carry out what the user asked for, where the check ran.
+          let chatId = "";
+          const ask = `[A watcher the user set up earlier, "${w.title}", saw what it was waiting for: ${j.message ?? ""}. They aren't watching this chat: do this, then answer for a notification.]\n${w.then_do}`;
+          const headline = await runTurn(user, ask, (id) => (chatId = id), w.on_pc ? "pc" : "cloud").catch((e) => {
+            failed = e instanceof Error ? e.message : String(e);
+            return "";
+          });
+          await alert({ ...w, kind: "task" }, headline || "I couldn't finish this one. Open the chat to see how far I got.", chatId);
+          alerted = true;
+        } else if (j.alert) {
           await alert(w, j.message?.trim() || "Something changed", "");
           alerted = true;
         }

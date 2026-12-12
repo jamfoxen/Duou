@@ -10,3 +10,10 @@ test("watchers need something to run and a sane schedule", () => {
   checkWatch("task", "check the forum", null); // a one-time task
   checkWatch("script", "curl x", 60);
 });
+
+test("waiting on the PC: checks there can run every minute, and then belongs to a script", () => {
+  checkWatch("script", "ls ~/Downloads", 1, true, "move it to Projects");
+  assert.throws(() => checkWatch("script", "ls ~/Downloads", 1), /at least 5/);
+  assert.throws(() => checkWatch("task", "tidy Downloads", 30, true, "then this"), /then is for a script/);
+  assert.throws(() => checkWatch("task", "tidy Downloads", 10, true), /at least 30/);
+});

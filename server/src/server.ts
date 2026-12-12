@@ -416,12 +416,12 @@ startPolling(client);
 startMailWatch(client);
 startSchedule();
 // Watchers and scheduled tasks run a whole turn with no phone on the line: approvals go out as notifications.
-const headless = async (user: User, message: string, onChat: (chatId: string) => void) => {
+const headless = async (user: User, message: string, onChat: (chatId: string) => void, where: "cloud" | "pc" = "cloud") => {
   const [u] = await sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${user.id}`;
   const off = u?.tz_offset_min ?? 0, abs = Math.abs(off);
   const now = `${new Date(Date.now() + off * 60_000).toISOString().slice(0, 19)}${off < 0 ? "-" : "+"}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
   const gone = new AbortController();
   gone.abort();
-  return runTurn(client, user, { message, context: { now } }, (e) => e.type === "chat" && onChat(String(e.chat_id)), gone.signal);
+  return runTurn(client, user, { message, context: { now }, where }, (e) => e.type === "chat" && onChat(String(e.chat_id)), gone.signal);
 };
 setInterval(() => void watchTick(client, headless).catch((e) => console.warn("[watch]", e instanceof Error ? e.message : e)), 60_000);

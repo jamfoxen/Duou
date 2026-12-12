@@ -104,3 +104,12 @@ test("login passwords never fill in a tool; the username and website do", () => 
   const t = "&passwords.tamo.site& &passwords.tamo.username& &passwords.tamo.password& &passwords.tamo.pin&";
   assert.equal(fill(t, withCards(v, new Set(["tamo"]))), "tamo.lt me &passwords.tamo.password& &passwords.tamo.pin&");
 });
+
+test("leading commands are read in any order, and only at the start", async () => {
+  const { leadingCommands } = await import("./chat.ts");
+  const a = leadingCommands(" /computer /temp open Spotify");
+  assert.deepEqual([...a.found].sort(), ["computer", "temp"]);
+  assert.equal(a.rest, "open Spotify");
+  assert.equal(leadingCommands("/temporary thing").found.size, 0);
+  assert.equal(leadingCommands("open /temp please").rest, "open /temp please");
+});
