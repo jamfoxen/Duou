@@ -96,24 +96,28 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const Spacer(),
                   if (h != null && h.done.isNotEmpty)
-                    Tappable(
+                    Flexible(child: Tappable(
                       color: Colors.white.withValues(alpha: 0.14),
                       radius: 16,
                       onTap: () => _whileAway(context, h),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                         child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             const Icon(Icons.check_rounded, size: 16, color: C.yellow),
                             const SizedBox(width: 6),
-                            Text(
-                              '${h.done.length} done while you were away',
-                              style: body(14, weight: FontWeight.w600, color: Colors.white),
+                            Flexible(
+                              child: Text(
+                                '${h.done.length} done while you were away',
+                                overflow: TextOverflow.ellipsis,
+                                style: body(14, weight: FontWeight.w600, color: Colors.white),
+                              ),
                             ),
                           ],
                         ),
                       ),
-                    ),
+                    )),
                   const UpdatePill(),
                 ],
               ),
