@@ -266,7 +266,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   const mail = mailRows.map((a) => `${a.label} (${a.address})`);
   // Settings → Advanced decides whether GPT may read email; if not, a GPT chat gets no email tool results.
   const mailBlocked = gpt && (await ownerJobs()).sensitive !== "openai";
-  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail, watchers, news: news.map((n) => (n.notes ? `${n.topic} (${n.notes})` : n.topic)) }, prefs, whereText(user.id, chat.id, chat.where))}\n</context>`;
+  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail, watchers, news: news.map((n) => `"${n.topic}"${n.notes ? `, wants: ${n.notes}` : ""}`) }, prefs, whereText(user.id, chat.id, chat.where))}\n</context>`;
   const steps: string[] = [];
   const out = { answer: null as Record<string, unknown> | null, text: "" };
   let failed = false;
@@ -543,12 +543,19 @@ async function runTool(
         if (!topic) return { text: "topic is required", error: true };
         step(`Following news about ${clip(topic, 40)}`);
         const feeds = Array.isArray(input.feeds) ? input.feeds.filter((f): f is string => typeof f === "string") : [];
-        await follow(client, user.id, topic, feeds, typeof input.notes === "string" ? input.notes.trim() : undefined);
-        return { text: "Following. Matching articles will show up on the user's home screen and as notifications.", error: false };
+        const rename = str(input.rename).trim() || undefined;
+        const r = await follow(client, user.id, topic, feeds, typeof input.notes === "string" ? input.notes.trim() : undefined, rename);
+        if (r.missing) return { text: `They don't follow "${topic}". Topics they follow: ${(await followed(user.id)).map((t) => `"${t.topic}"`).join(", ") || "none"}.`, error: true };
+        return {
+          text: r.existed
+            ? `Updated the topic they already follow, "${r.topic}". No new topic was added.`
+            : `Following "${r.topic}". Matching articles will show up on the user's home screen and as notifications.`,
+          error: false,
+        };
       }
       case "unfollow_news":
-        await unfollow(user.id, str(input.topic));
-        return { text: "Stopped following.", error: false };
+        if (await unfollow(user.id, str(input.topic))) return { text: "Stopped following.", error: false };
+        return { text: `No topic called "${str(input.topic)}". Topics they follow: ${(await followed(user.id)).map((t) => `"${t.topic}"`).join(", ") || "none"}.`, error: true };
       case "watch": {
         const what = clip(str(input.title), 40) || "a watcher";
         step(input.action === "delete" ? "Stopping a watcher" : input.action === "update" ? `Changing ${what}` : input.kind === "task" ? `Scheduling ${what}` : `Watching ${what}`);
@@ -755,7 +762,7 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
       ...mem.secrets.map((k) => `- &${k}&`),
     );
   if (mem.watchers?.length) lines.push("", "Your watchers and scheduled tasks (change or stop them with the watch tool and the id):", ...mem.watchers.map((w) => `- ${w}`));
-  if (mem.news?.length) lines.push("", "News topics you follow for them:", ...mem.news.map((t) => `- ${t}`));
+  if (mem.news?.length) lines.push("", "News topics you follow for them (the name in quotes is what follow_news and unfollow_news take):", ...mem.news.map((t) => `- ${t}`));
   if (mem.mail?.length) lines.push("", "Email accounts (use the email tool with the label):", ...mem.mail.map((m) => `- ${m}`));
   if (mem.know_how?.length) lines.push("", "Your know-how (read one with recall_know_how before redoing that kind of task):", ...mem.know_how.map((t) => `- ${t}`));
   if (mem.threads.length) {

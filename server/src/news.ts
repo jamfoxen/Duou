@@ -223,9 +223,9 @@ export async function poll(client: Anthropic) {
   console.log(`[news] ${fresh.length} new items, ${pairs.length} shortlisted`);
 }
 
-/** Follow a topic: saved with its embedding, then the last two days of items are searched right away. */
-/** Follow a topic, or change what the user said about one they follow (notes; undefined keeps the old ones). */
-export async function follow(client: Anthropic, userId: string, topic: string, feeds: string[] = [], notes?: string) {
+/** Follow a topic, or change one they follow: its notes (undefined keeps the old ones) or, with rename, its name.
+ * The last two days of items are searched right away. Says whether it changed a topic they already followed. */
+export async function follow(client: Anthropic, userId: string, topic: string, feeds: string[] = [], notes?: string, rename?: string) {
   for (const url of feeds.filter((f) => /^https?:\/\/\S+$/.test(f)).slice(0, 10)) {
     await sql()`insert into feeds (user_id, url) values (${userId}, ${url}) on conflict do nothing`;
   }
@@ -234,21 +234,30 @@ export async function follow(client: Anthropic, userId: string, topic: string, f
   const same = (await sql()<{ topic: string; embedding: number[] }[]>`select topic, embedding from interests where user_id = ${userId}`).find(
     (t) => cosine(t.embedding, vec!) > 0.9,
   );
-  if (same) topic = same.topic;
-  const [row] = await sql()<{ topic: string; notes: string }[]>`insert into interests (user_id, topic, embedding, notes) values (${userId}, ${topic}, ${vec!}, ${notes ?? ""})
-    on conflict (user_id, lower(topic)) do update set notes = coalesce(${notes ?? null}::text, interests.notes) returning topic, notes`;
+  if (same && !rename) topic = same.topic;
+  if (rename && rename.toLowerCase() !== topic.toLowerCase()) {
+    const [renamed] = await sql()`update interests set topic = ${rename}, embedding = ${(await embed([rename]))[0]!}
+      where user_id = ${userId} and lower(topic) = lower(${topic}) returning 1`;
+    if (!renamed) return { topic, existed: false, missing: true };
+    await sql()`update news_matches set topic = ${rename} where user_id = ${userId} and lower(topic) = lower(${topic})`;
+    topic = rename;
+  }
+  const [row] = await sql()<{ topic: string; notes: string; existed: boolean }[]>`insert into interests (user_id, topic, embedding, notes) values (${userId}, ${topic}, ${vec!}, ${notes ?? ""})
+    on conflict (user_id, lower(topic)) do update set notes = coalesce(${notes ?? null}::text, interests.notes) returning topic, notes, (xmax <> 0) as existed`;
   // shortcut: compares in Node (a few hundred items x 384 floats); move to pgvector if items run into the tens of thousands.
   const recent = await sql()<{ id: string; title: string; summary: string; link: string; embedding: number[] }[]>`
     select id, title, summary, link, embedding from news_items where created_at > now() - interval '48 hours'`;
   const pairs = shortlist(recent.map((r) => ({ ...r, vec: r.embedding })), [{ userId, topic: row!.topic, notes: row!.notes, vec: vec! }]);
   await record(await verify(client, await confirm(client, pairs)));
+  return { topic: row!.topic, existed: row!.existed, missing: false };
 }
 
 export const followed = (userId: string) =>
   sql()<{ topic: string; notes: string }[]>`select topic, notes from interests where user_id = ${userId} order by created_at`;
 
+/** Whether there was such a topic to stop following. */
 export async function unfollow(userId: string, topic: string) {
-  await sql()`delete from interests where user_id = ${userId} and lower(topic) = lower(${topic})`;
+  return (await sql()`delete from interests where user_id = ${userId} and lower(topic) = lower(${topic}) returning 1`).length > 0;
 }
 
 export async function news(userId: string) {
