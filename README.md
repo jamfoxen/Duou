@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://jamfoxen.github.io/Duou/">Website</a> ·
   <a href="#highlights">Highlights</a> ·
   <a href="#get-started">Get started</a> ·
   <a href="#privacy-and-security">Privacy</a> ·

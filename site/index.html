@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duou: notices things, so you don't have to</title>
+<meta name="description" content="A self-hosted assistant that does the task: it runs commands, drives a browser, reads your email, works your PC, and asks before anything you can't take back.">
+<meta property="og:title" content="Duou">
+<meta property="og:description" content="Notices things, so you don't have to. A self-hosted assistant for your phone and PC.">
+<meta property="og:image" content="https://raw.githubusercontent.com/jamfoxen/Duou/master/docs/header.png">
+<link rel="icon" href="icon.png">
+<style>
+@font-face { font-family: "URW Gothic"; src: url(fonts/URWGothic-Demi.otf); font-weight: 600; font-display: swap; }
+@font-face { font-family: "URW Gothic"; src: url(fonts/URWGothic-Book.otf); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Red Hat Text"; src: url(fonts/RedHatText-Regular.otf); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Red Hat Text"; src: url(fonts/RedHatText-SemiBold.otf); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Source Code Pro"; src: url(fonts/SourceCodePro-Regular.otf); font-display: swap; }
+
+:root {
+  --cobalt: #2340f5;
+  --cobalt-soft: #2d4bff;
+  --navy: #0e1a66;
+  --yellow: #ffd84d;
+  --rail: #c7ceff;
+  --hill: #17191f;
+  --night: #111216;
+  --ink: #ecedf1;
+  --body: #c4c7d0;
+  --muted: #a3a7b3;
+  --chip: #262932;
+}
+* { box-sizing: border-box; }
+html { background: var(--night); }
+body { margin: 0; font: 400 1.125rem/1.6 "Red Hat Text", system-ui, sans-serif; color: var(--body); -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; border-radius: 6px; }
+.wrap { width: min(1080px, 100% - 3rem); margin-inline: auto; }
+
+/* The hero is Duou's Home screen: a brief on cobalt, Duou peeking over the hill. */
+.hero { background: var(--cobalt); color: #fff; overflow: hidden; position: relative; }
+.hero::before { /* the lighter circle from the header art */
+  content: ""; position: absolute; width: 90vmax; aspect-ratio: 1; border-radius: 50%;
+  background: var(--cobalt-soft); left: -38vmax; top: -52vmax;
+}
+.bar { position: relative; display: flex; align-items: center; justify-content: space-between; padding-block: 1.5rem; }
+.wordmark { font: 600 2.1rem/1 "URW Gothic", sans-serif; letter-spacing: -0.02em; text-decoration: none; }
+.bar a.gh { font-weight: 600; font-size: 1rem; text-decoration: none; padding: .55rem 1rem; border-radius: 99px; background: rgba(255,255,255,.14); }
+.bar a.gh:hover { background: rgba(255,255,255,.22); }
+
+.brief { position: relative; padding-top: clamp(2rem, 7vw, 5rem); }
+.date { font-weight: 600; font-size: 1rem; color: #a9b4ff; margin: 0 0 .9rem; }
+.brief h1 { font: 600 clamp(2.2rem, 5vw, 3.8rem)/1.2 "URW Gothic", sans-serif; letter-spacing: -0.015em; margin: 0; max-width: 21ch; }
+.brief h1 span { display: block; }
+.brief h1 span + span { margin-top: .35em; }
+.tagline { position: relative; margin: 1.6rem 0 0; font-size: 1.2rem; color: var(--rail); max-width: 36ch; }
+.ctas { position: relative; display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 2rem; }
+.btn { display: inline-block; font-weight: 600; font-size: 1.05rem; text-decoration: none; padding: .85rem 1.4rem; border-radius: 99px; }
+.btn.primary { background: var(--yellow); color: var(--navy); }
+.btn.primary:hover { background: #ffe27a; }
+.btn.quiet { color: #fff; box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); }
+.btn.quiet:hover { box-shadow: inset 0 0 0 2px #fff; }
+
+.stage { position: relative; height: clamp(230px, 26vw, 300px); margin-top: 1.5rem; }
+.mascot { position: absolute; left: 50%; bottom: 0; width: clamp(260px, 34vw, 400px); translate: -50% 0; }
+.hill { position: absolute; left: -10%; right: -10%; bottom: -1px; height: clamp(80px, 9vw, 120px); background: var(--hill); border-radius: 50% 50% 0 0 / 100% 100% 0 0; }
+.mascot svg { display: block; width: 100%; height: auto; }
+.mascot .lid { transform-box: fill-box; transform-origin: center; animation: blink 6s infinite; }
+@keyframes blink { 0%, 96%, 100% { transform: scaleY(1); } 98% { transform: scaleY(.08); } }
+.mascot { animation: rise 1s cubic-bezier(.2,.8,.2,1) .15s both; }
+@keyframes rise { from { transform: translateY(70%); } }
+
+/* Below the hill: the night look. */
+main { background: var(--hill); }
+section { padding-block: clamp(3.5rem, 8vw, 6rem); }
+h2 { font: 600 clamp(1.8rem, 3.6vw, 2.6rem)/1.2 "URW Gothic", sans-serif; color: var(--ink); letter-spacing: -0.01em; margin: 0 0 1rem; max-width: 24ch; }
+.lead { font-size: 1.25rem; max-width: 52ch; margin: 0; }
+
+.does { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr)); gap: 3rem 4rem; margin-top: 3.5rem; }
+.does h3 { font: 600 1.35rem/1.3 "URW Gothic", sans-serif; color: #fff; margin: 0 0 .8rem; }
+.does ul { list-style: none; margin: 0; padding: 0; }
+.does li { position: relative; padding-left: 1.6rem; margin-bottom: .7rem; max-width: 46ch; }
+.does li::before { /* Duou's sparkle */
+  content: ""; position: absolute; left: 0; top: .42em; width: .8rem; height: .8rem; background: var(--yellow);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+}
+.does b { color: var(--ink); font-weight: 600; }
+code { font: .92em "Source Code Pro", monospace; color: var(--ink); background: var(--chip); padding: .1em .4em; border-radius: 6px; }
+
+/* "It asks first", shown with the card the app shows. */
+.asks { display: grid; grid-template-columns: 1fr minmax(0, 25rem); gap: 3rem 5rem; align-items: center; }
+@media (max-width: 820px) { .asks { grid-template-columns: 1fr; } }
+.asks p { max-width: 46ch; }
+.card { background: #1f2229; border-radius: 22px; padding: 1.4rem 1.4rem 1.3rem; box-shadow: 0 18px 40px rgba(0,0,0,.35); }
+.card .who { display: flex; align-items: center; gap: .6rem; font-size: .95rem; font-weight: 600; color: var(--muted); }
+.card .who i { width: .55rem; height: .55rem; border-radius: 50%; background: #f5b800; }
+.card h3 { font: 600 1.4rem/1.3 "URW Gothic", sans-serif; color: var(--ink); margin: .7rem 0 .35rem; }
+.card p { margin: 0 0 1.2rem; font-size: 1rem; color: var(--body); }
+.card .row { display: flex; gap: .6rem; }
+.card button { flex: 1; font: 600 1rem "Red Hat Text", sans-serif; border: 0; border-radius: 99px; padding: .8rem; cursor: pointer; }
+.card .yes { background: #4c66ff; color: #fff; }
+.card .no { background: var(--chip); color: var(--ink); }
+.card output { display: block; font-weight: 600; color: var(--yellow); padding: .8rem 0 .1rem; }
+.card[data-done] .row { display: none; }
+
+.steps { list-style: none; counter-reset: step; padding: 0; margin: 3rem 0 0; display: grid; gap: 2.6rem; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 3.2rem 1fr; gap: 0 1.2rem; }
+.steps li::before { content: counter(step); font: 600 2.4rem/1 "URW Gothic", sans-serif; color: var(--yellow); grid-row: span 3; }
+.steps h3 { font: 600 1.3rem/1.3 "URW Gothic", sans-serif; color: #fff; margin: .2rem 0 .4rem; }
+.steps p { margin: 0 0 .8rem; max-width: 60ch; }
+@media (max-width: 600px) { .steps li { grid-template-columns: 1.6rem 1fr; gap: 0 .8rem; } .steps li::before { font-size: 1.9rem; } }
+pre { margin: 0; overflow-x: auto; background: var(--night); border-radius: 14px; padding: 1rem 1.2rem; }
+pre code { background: none; padding: 0; font-size: .95rem; line-height: 1.7; }
+pre .c { color: #7d8396; }
+
+footer { background: var(--night); padding-block: 2.5rem; font-size: 1rem; color: var(--muted); }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; }
+footer .wordmark { font-size: 1.5rem; color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot, .mascot .lid { animation: none; }
+}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <nav class="bar">
+      <a class="wordmark" href="#">duou</a>
+      <a class="gh" href="https://github.com/jamfoxen/Duou">GitHub</a>
+    </nav>
+    <div class="brief">
+      <p class="date" id="date">Saturday, 12 December</p>
+      <h1>
+        <span id="greet">Evening.</span>
+        <span>Your download finished, so I moved it to Projects. The tests pass.</span>
+        <span>The PS5 is €389 at Varle, under your €400.</span>
+      </h1>
+    </div>
+    <p class="tagline">Duou is a self-hosted assistant for your phone and PC. It does the task, then tells you only what needs you.</p>
+    <div class="ctas">
+      <a class="btn primary" href="#start">Set up Duou</a>
+      <a class="btn quiet" href="https://github.com/jamfoxen/Duou">Read the code</a>
+    </div>
+    <div class="stage" aria-hidden="true">
+      <div class="mascot">
+        <svg viewBox="0 0 480 300">
+          <path d="M0 340C0 110 110 0 248 0C380 0 480 110 480 340Z" fill="#fff"/>
+          <g id="eyes">
+            <g class="lid"><ellipse cx="210" cy="74" rx="18.5" ry="27" fill="#0e1a66" transform="rotate(5.7 210 74)"/><ellipse cx="217" cy="61" rx="5.5" ry="6" fill="#fff"/></g>
+            <g class="lid"><ellipse cx="278" cy="74" rx="18.5" ry="27" fill="#0e1a66" transform="rotate(3.4 278 74)"/><ellipse cx="285" cy="61" rx="5.5" ry="6" fill="#fff"/></g>
+          </g>
+        </svg>
+      </div>
+      <div class="hill"></div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="wrap">
+      <h2>Most assistants talk. Duou does the task.</h2>
+      <p class="lead">It runs commands, drives a browser, reads your email and works your PC. Then it answers with just what you need: a timeline, a table, a reminder, or a button for the next step.</p>
+      <div class="does">
+        <div>
+          <h3>It does the work</h3>
+          <ul>
+            <li><b>Its own Linux sandbox</b> with internet, Python, Node and a real browser, for sites with logins and checkouts.</li>
+            <li><b>Know-how:</b> it keeps notes on how it got things done, so the second time is quick.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>It works your PC</h3>
+          <ul>
+            <li><b>Computer use:</b> it sees your screen, clicks and types, with a clear sign while it works. Esc stops it.</li>
+            <li><b>Waits on your PC:</b> "when this download finishes, move it to Projects and run the tests."</li>
+          </ul>
+        </div>
+        <div>
+          <h3>It knows your day</h3>
+          <ul>
+            <li><b>A Home screen that thinks:</b> a few sentences about what needs you, not a list of chats.</li>
+            <li><b>Email, news and watchers:</b> it tells you about the mail, prices and releases you asked for, and nothing else.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>It remembers, if you want</h3>
+          <ul>
+            <li><b>Memory you can see:</b> facts about you and recent topics, all visible and deletable.</li>
+            <li><b>Start a message with <code>/temp</code></b> and nothing of that chat is kept.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap asks">
+      <div>
+        <h2>It asks before anything you can't take back.</h2>
+        <p>Sending, paying, booking, deleting and using your computer each follow your rule: just do it, ask first, or never. You answer from the chat, Home or a notification.</p>
+        <p>Saved cards and passwords are encrypted, and no model ever sees them. A password is only typed on the website it was saved for.</p>
+      </div>
+      <div class="card" id="card">
+        <div class="who"><i></i>Needs you</div>
+        <h3>Pay €389 at Varle?</h3>
+        <p>PlayStation 5 Slim, delivery included, with your Visa ending 4417.</p>
+        <div class="row">
+          <button class="yes" type="button">Allow</button>
+          <button class="no" type="button">Deny</button>
+        </div>
+        <output aria-live="polite"></output>
+      </div>
+    </div>
+  </section>
+
+  <section id="start">
+    <div class="wrap">
+      <h2>Set it up once, on your own server.</h2>
+      <p class="lead">Duou runs on a machine you own. It works with the Claude API, OpenAI, or your own Claude subscription.</p>
+      <ol class="steps">
+        <li>
+          <h3>Run the server</h3>
+          <p>You need Docker and an Anthropic API key.</p>
+          <pre><code>git clone https://github.com/jamfoxen/Duou.git duou &amp;&amp; cd duou/server
+cp .env.example .env          <span class="c"># your API key, a database password, your email</span>
+docker compose up -d --build</code></pre>
+        </li>
+        <li>
+          <h3>Build the apps</h3>
+          <p>With Flutter installed, this builds the PC and Android apps and puts them on your server.</p>
+          <pre><code>DUOU_API=https://duou.yourdomain.com \
+DUOU_RELEASE_TO=you@server:duou/server/downloads \
+app/build.sh release</code></pre>
+        </li>
+        <li>
+          <h3>Install them anywhere</h3>
+          <p>On a Linux PC this installs the desktop app. For your phone it installs over USB, or shows a QR code to scan. After that, the apps update themselves with one tap.</p>
+          <pre><code>curl -fsSL https://duou.yourdomain.com/install.sh | bash</code></pre>
+        </li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="wordmark">duou</span>
+    <span>Free for personal use under the PolyForm Noncommercial license. <a href="https://github.com/jamfoxen/Duou">Source on GitHub</a>.</span>
+  </div>
+</footer>
+
+<script>
+// The brief's date and greeting are today's, like the app's Home.
+const now = new Date();
+document.getElementById("date").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+document.getElementById("greet").textContent = now.getHours() < 12 ? "Morning." : now.getHours() < 18 ? "Afternoon." : "Evening.";
+
+// Duou looks at the pointer.
+const eyes = document.getElementById("eyes");
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+if (!still) addEventListener("pointermove", (e) => {
+  const r = eyes.ownerSVGElement.getBoundingClientRect();
+  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height * 0.25);
+  const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 400);
+  eyes.setAttribute("transform", `translate(${(dx / d) * 9 * k} ${(dy / d) * 7 * k})`);
+});
+
+// The approval card answers like the app's.
+const card = document.getElementById("card");
+for (const b of card.querySelectorAll("button")) b.addEventListener("click", () => {
+  card.querySelector("output").textContent = b.classList.contains("yes") ? "Allowed. Paying now." : "Denied. Left it as it was.";
+  card.dataset.done = "";
+});
+</script>
+</body>
+</html>
