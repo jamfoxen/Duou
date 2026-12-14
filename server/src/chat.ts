@@ -96,6 +96,8 @@ interface Chat {
   cost: number;
   /** Started with /temp: nothing about it is kept after it's closed. */
   temp: boolean;
+  /** Opened from a notification: what it said. */
+  alert?: string | null;
   /** Where its commands run: cloud (the sandbox) or pc. */
   where: string;
 }
@@ -105,8 +107,8 @@ const isGpt = (model: string) => OPENAI_MODEL !== "" && model === OPENAI_MODEL;
 /** A chat keeps the model family it started with, since each stores its history in its own shape. */
 async function openChat(client: Anthropic, user: User, req: TurnRequest, prefs: Settings, temp: boolean): Promise<Chat> {
   if (req.chat_id) {
-    const [row] = await sql()<{ model: string; messages: unknown[]; cli_session: string | null; cost_cents: number; temp: boolean; where: string }[]>`
-      select model, messages, cli_session, cost_cents, temp, "where" from chats where id = ${req.chat_id} and user_id = ${user.id}`;
+    const [row] = await sql()<{ model: string; messages: unknown[]; cli_session: string | null; cost_cents: number; temp: boolean; where: string; alert: string | null }[]>`
+      select model, messages, cli_session, cost_cents, temp, "where", alert from chats where id = ${req.chat_id} and user_id = ${user.id}`;
     if (!row) throw new Forbidden("That chat isn't yours");
     // /temp partway through: what was kept of this chat goes too.
     if (temp && !row.temp) {
@@ -120,7 +122,7 @@ async function openChat(client: Anthropic, user: User, req: TurnRequest, prefs: 
     const model = PRICES[row.model] || isGpt(row.model) ? row.model : DEFAULT_MODEL;
     const where = req.where ?? row.where;
     if (where !== row.where) await sql()`update chats set "where" = ${where} where id = ${req.chat_id}`;
-    return { id: req.chat_id, model, messages: row.messages, session: row.cli_session, cost: row.cost_cents, temp: temp || row.temp, where };
+    return { id: req.chat_id, model, messages: row.messages, session: row.cli_session, cost: row.cost_cents, temp: temp || row.temp, where, alert: row.alert };
   }
   if (prefs.brain === "openai" && !OPENAI_MODEL) throw new Forbidden("GPT isn't set up on this server yet. Pick Claude in Settings.");
   const model = prefs.brain === "openai" ? OPENAI_MODEL : req.message && (await isComplex(client, req.message, user.owner)) ? COMPLEX_MODEL : DEFAULT_MODEL;
@@ -275,7 +277,9 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   const mail = mailRows.map((a) => `${a.label} (${a.address})`);
   // Settings → Advanced decides whether GPT may read email; if not, a GPT chat gets no email tool results.
   const mailBlocked = gpt && (await ownerJobs()).sensitive !== "openai";
-  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail, watchers, news: news.map((n) => `"${n.topic}"${n.notes ? `, wants: ${n.notes}` : ""}`) }, prefs, whereText(user.id, chat.id, chat.where))}\n</context>`;
+  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail, watchers, news: news.map((n) => `"${n.topic}"${n.notes ? `, wants: ${n.notes}` : ""}`) }, prefs, whereText(user.id, chat.id, chat.where))}${
+    chat.alert ? `\n\nThis chat started from a notification you sent the user; they're asking about it:\n${chat.alert}` : ""
+  }\n</context>`;
   const steps: string[] = [];
   const out = { answer: null as Record<string, unknown> | null, text: "" };
   let failed = false;

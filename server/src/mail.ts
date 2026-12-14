@@ -7,7 +7,7 @@ import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { isOwner } from "./auth.ts";
 import { mergeSettings, settings, sql } from "./db.ts";
-import { notify } from "./push.ts";
+import { alertChat, notify } from "./push.ts";
 import { seal, slug, unseal } from "./secrets.ts";
 import { smallJson } from "./small.ts";
 
@@ -191,7 +191,8 @@ async function checkAccount(client: Anthropic, a: Account, owner: boolean) {
       if (!k || !t.important) continue;
       await sql()`insert into mail_alerts (account_id, user_id, uid, sender, address, subject, why)
         values (${a.id}, ${a.user_id}, ${k.uid}, ${k.name}, ${k.from.toLowerCase()}, ${k.subject}, ${t.why}) on conflict do nothing`;
-      await notify(a.user_id, k.name, t.why || k.subject, { kind: "mail" });
+      const chat_id = await alertChat(a.user_id, k.name, t.why || k.subject, [{ name: `${k.name} <${k.from}>`, meta: `${a.label}, email uid ${k.uid}: ${k.subject}` }]).catch(() => "");
+      await notify(a.user_id, k.name, t.why || k.subject, { kind: "mail", chat_id });
     }
   }
   await sql()`update mail_accounts set last_uid = ${last} where id = ${a.id}`;

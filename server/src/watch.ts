@@ -4,7 +4,9 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { isOwner } from "./auth.ts";
 import { sql, type User } from "./db.ts";
-import { notify } from "./push.ts";
+import { alertChat, notify } from "./push.ts";
+import { logIn, type LoginInput } from "./login.ts";
+import { secretFields, slug } from "./secrets.ts";
 import { pcCheck } from "./link.ts";
 import { bash } from "./sandbox.ts";
 import { smallJson } from "./small.ts";
@@ -25,6 +27,8 @@ export interface Watcher {
   on_pc: boolean;
   /** What to do, as a request, once a script's criteria are met; then the watcher is done. */
   then_do: string;
+  /** A saved login to sign in with again when the script fails, like an expired session. */
+  relogin: (LoginInput & { login: string }) | null;
 }
 
 const MIN_EVERY = { script: 5, task: 30 };
@@ -55,11 +59,12 @@ export async function watchTool(userId: string, input: Record<string, unknown>):
       criteria: input.criteria == null ? w.criteria : str(input.criteria),
       on_pc: typeof input.on_pc === "boolean" ? input.on_pc : w.on_pc,
       then_do: input.then == null ? w.then_do : str(input.then),
+      relogin: input.relogin == null ? w.relogin : await reloginOf(userId, input.relogin),
     };
     const everyMin = every === undefined ? w.every_min : every || null;
     checkWatch(next.kind, next.run, everyMin, next.on_pc, next.then_do);
     await sql()`update watchers set title = ${next.title}, run = ${next.run}, criteria = ${next.criteria}, every_min = ${everyMin},
-      on_pc = ${next.on_pc}, then_do = ${next.then_do},
+      on_pc = ${next.on_pc}, then_do = ${next.then_do}, relogin = ${next.relogin ? sql().json(next.relogin as never) : null},
       once = ${typeof input.once === "boolean" ? input.once : w.once}, next_at = ${at ?? w.next_at},
       last_output = ${next.run === w.run ? w.last_output : null}, last_error = null
       where id = ${w.id}`;
@@ -71,10 +76,13 @@ export async function watchTool(userId: string, input: Record<string, unknown>):
   if (!kind || !title) throw new Error("kind (script or task) and title are required");
   const onPc = input.on_pc === true, then = str(input.then);
   checkWatch(kind, run, every ?? null, onPc, then);
+  const relogin = input.relogin == null ? null : await reloginOf(userId, input.relogin);
+  if (relogin && (kind !== "script" || onPc)) throw new Error("relogin is for a script that runs in the sandbox");
   const [{ n }] = await sql()<{ n: number }[]>`select count(*)::int as n from watchers where user_id = ${userId}`;
   if (n >= MAX_PER_USER) throw new Error(`The user has ${MAX_PER_USER} watchers already. Ask which to delete first.`);
-  const [row] = await sql()<{ id: string }[]>`insert into watchers (user_id, title, kind, run, criteria, every_min, once, next_at, on_pc, then_do)
-    values (${userId}, ${title}, ${kind}, ${run}, ${str(input.criteria)}, ${every || null}, ${input.once === true || !!then}, ${at ?? new Date()}, ${onPc}, ${then})
+  const [row] = await sql()<{ id: string }[]>`insert into watchers (user_id, title, kind, run, criteria, every_min, once, next_at, on_pc, then_do, relogin)
+    values (${userId}, ${title}, ${kind}, ${run}, ${str(input.criteria)}, ${every || null}, ${input.once === true}, ${at ?? new Date()}, ${onPc}, ${then},
+      ${relogin ? sql().json(relogin as never) : null})
     returning id`;
   return `Created (id ${row!.id}).${at ? "" : " The first run is now: the result shows up within a minute."}`;
 }
@@ -88,6 +96,19 @@ export function checkWatch(kind: "script" | "task", run: string, every: number |
   if (every !== null && every > 60 * 24 * 31) throw new Error("every_minutes can be at most a month");
 }
 
+/** Checks the relogin input names a saved login with a website, so the watcher can't fail on it later. */
+async function reloginOf(userId: string, v: unknown) {
+  if (!v || typeof v !== "object") return null; // {} or false clears it
+  const o = v as Record<string, unknown>;
+  const login = str(o.login), url = str(o.url), state = str(o.state);
+  if (!login || !url || !state) throw new Error("relogin needs login, url and state, like log_in");
+  if (!(await savedLogin(userId, login))) throw new Error(`No saved login called ${login}.`);
+  return { login, url, state };
+}
+
+const savedLogin = async (userId: string, label: string) =>
+  (await secretFields(userId, "passwords", label)) ?? (await secretFields(userId, "passwords", slug(label)));
+
 // A bad id would fail the uuid cast in Postgres; this one matches nothing instead.
 const uuid = (v: unknown) => (/^[0-9a-f-]{36}$/i.test(str(v)) ? str(v) : "00000000-0000-0000-0000-000000000000");
 
@@ -97,7 +118,7 @@ export async function watcherLines(userId: string) {
   return rows.map((w) => {
     const when = w.every_min ? `every ${w.every_min} min` : "once";
     const next = w.next_at.toISOString().slice(0, 16).replace("T", " ");
-    const extra = [w.on_pc && "runs on the user's PC", w.criteria && `alert when: ${w.criteria}`, w.then_do && `then: ${w.then_do.slice(0, 300)}`, w.once && "stops after its first alert", w.last_error && `last run failed: ${w.last_error.slice(0, 160)}`];
+    const extra = [w.on_pc && "runs on the user's PC", w.criteria && `alert when: ${w.criteria}`, w.then_do && `then: ${w.then_do.slice(0, 300)}`, w.relogin && `signs in again with ${w.relogin.login} when it fails`, w.once && "stops after its first alert", w.last_error && `last run failed: ${w.last_error.slice(0, 160)}`];
     return `[${w.id}] ${w.title} (${w.kind}, ${when}, next ${next} UTC). ${w.kind === "script" ? "Command" : "Request"}: ${w.run.slice(0, 300)}${extra.filter(Boolean).map((e) => `. ${e}`).join("")}`;
   });
 }
@@ -136,7 +157,13 @@ export async function runWatcher(client: Anthropic, w: Watcher, runTurn: RunTurn
     await alert(w, headline || "I couldn't finish this one. Open the chat to see how far I got.", chatId);
     alerted = true;
   } else {
-    const r = w.on_pc ? await pcCheck(w.user_id, w.run, 120) : await bash(w.user_id, w.run, 120);
+    let r = w.on_pc ? await pcCheck(w.user_id, w.run, 120) : await bash(w.user_id, w.run, 120);
+    // Failed with a saved login to use: the session likely expired. Sign in again and run it once more.
+    if (r && "code" in r && r.code !== 0 && w.relogin) {
+      const login = await savedLogin(w.user_id, w.relogin.login);
+      const l = login ? await logIn(w.user_id, login, w.relogin) : { text: `The saved login ${w.relogin.login} is gone.`, error: true };
+      r = l.error ? { code: 1, output: `Signing in again failed: ${l.text}` } : await bash(w.user_id, w.run, 120);
+    }
     // The PC is off or Duou is closed there: nothing to judge, try again next time.
     if (!r) return void (await sql()`update watchers set next_at = now() + make_interval(mins => ${w.every_min}) where id = ${w.id}`);
     if ("ok" in r ? !r.ok : r.code !== 0) failed = "ok" in r ? r.text.slice(-300) : `exit ${r.code}: ${r.output.slice(-300)}`;
@@ -154,7 +181,7 @@ export async function runWatcher(client: Anthropic, w: Watcher, runTurn: RunTurn
         if (j.alert && w.then_do) {
           // Waited long enough: carry out what the user asked for, where the check ran.
           let chatId = "";
-          const ask = `[A watcher the user set up earlier, "${w.title}", saw what it was waiting for: ${j.message ?? ""}. They aren't watching this chat: do this, then answer for a notification.]\n${w.then_do}`;
+          const ask = `[A watcher the user set up earlier, "${w.title}", saw what it was waiting for: ${j.message ?? ""}. They aren't watching this chat: do this, then answer for a notification. What the check printed:\n${output.slice(-3000)}]\n${w.then_do}`;
           const headline = await runTurn(user, ask, (id) => (chatId = id), w.on_pc ? "pc" : "cloud").catch((e) => {
             failed = e instanceof Error ? e.message : String(e);
             return "";
@@ -176,6 +203,8 @@ export async function runWatcher(client: Anthropic, w: Watcher, runTurn: RunTurn
 
 async function alert(w: Watcher, message: string, chatId: string) {
   await sql()`insert into watch_alerts (user_id, title, message) values (${w.user_id}, ${w.title}, ${message})`;
+  // A plain alert gets its own chat too, so tapping it opens a thread to ask about it.
+  chatId ||= await alertChat(w.user_id, w.title, message, [{ name: "Watcher", meta: w.kind === "script" ? w.run.slice(0, 200) : w.title }]);
   await notify(w.user_id, w.title, message, { kind: w.kind === "task" ? "done" : "watch", chat_id: chatId });
 }
 

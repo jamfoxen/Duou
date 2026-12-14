@@ -1,6 +1,8 @@
 // Once a minute: due reminders, and each person's morning brief at their chosen local time.
 import { DEFAULT_SETTINGS, isBriefTime, localMinutes, sql, type Settings } from "./db.ts";
 import { notify } from "./push.ts";
+import { isOwner } from "./auth.ts";
+import { claudeLogin } from "./cli.ts";
 
 async function reminders() {
   // Claimed in one statement, so a slow push never sends twice.
@@ -37,11 +39,29 @@ async function briefs(now = new Date()) {
   }
 }
 
+/** A day before the owner's Claude subscription login runs out, one warning. */
+let expiryChecked = 0;
+async function claudeExpiry(now = Date.now()) {
+  if (now - expiryChecked < 3600_000) return; // asking Claude Code starts a process: hourly is plenty
+  expiryChecked = now;
+  const { expires } = await claudeLogin();
+  const left = typeof expires === "string" ? new Date(expires).getTime() - now : NaN;
+  if (!(left > 0 && left < 24 * 3600_000)) return;
+  const owners = (await sql()<{ id: string; email: string; warned_expiry: string | null }[]>`select id, email, warned_expiry from users`).filter((u) => isOwner(u.email));
+  for (const u of owners.filter((u) => u.warned_expiry !== String(expires))) {
+    await sql()`update users set warned_expiry = ${String(expires)} where id = ${u.id}`;
+    void notify(u.id, "Claude login runs out tomorrow", "Sign in again in Settings under My Claude, or chats on your subscription stop working.", { kind: "brief" }, { urgent: true });
+  }
+}
+
 export function startSchedule() {
   // /temp chats are gone a day after their last message.
-  const temp = () => sql()`delete from chats where temp and updated_at < now() - interval '1 day'`;
+  // Alert chats nobody wrote in go after a week.
+  const temp = () =>
+    sql()`delete from chats where (temp and updated_at < now() - interval '1 day')
+      or (alert is not null and created_at < now() - interval '7 days' and (select count(*) from turns where chat_id = chats.id) <= 1)`;
   const tick = () =>
-    Promise.all([reminders(), briefs(), temp()]).catch((e) => console.warn("[schedule]", e instanceof Error ? e.message : e));
+    Promise.all([reminders(), briefs(), temp(), claudeExpiry()]).catch((e) => console.warn("[schedule]", e instanceof Error ? e.message : e));
   void tick();
   return setInterval(tick, 60_000);
 }

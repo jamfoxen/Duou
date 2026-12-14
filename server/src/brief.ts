@@ -42,6 +42,7 @@ const SCHEMA = {
 };
 
 const SYSTEM = `You write the home screen of Duou, a personal assistant app, as Duou speaking to its user.
+Talk to the user directly as "you" ("You still need to…", "Your grades…"). The data often calls them by name or "the user"; never repeat that: no names, no third person for them.
 Write up to four short sentences (under 22 words each) about what matters now, most important first, from the data given. Never add anything that isn't in the data.
 Only include things the user actually has to do or decide, or is waiting on, that still matter: deadlines, replies owed, bookings, upcoming reminders, real news on topics they follow. Leave out one-time lookups and checks, including ones that failed or were never finished, like "your grades are still unchecked". Fewer sentences is better than filler; none at all is fine.
 Each sentence may offer one thing Duou can do next:
@@ -53,7 +54,7 @@ What the user's watchers and scheduled tasks found (alerts) is worth a sentence 
 Mention reminders as plain facts ("I'll remind you about X at 14:27"), usually without a chip. Only the reminders list holds reminders still to come: a reminder or time written in a topic's summary or loose end is old news once local_now is past it, so never call it upcoming or "today"; say "today" only for dates equal to local_now's date. Calm, plain words, sentence case, no emoji, no exclamation marks.`;
 
 export function briefKey(input: BriefInput) {
-  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
+  return createHash("sha256").update(`v2${JSON.stringify(input)}`).digest("hex"); // bump when the prompt changes, so cached briefs are rewritten
 }
 
 export const isQuiet = (i: BriefInput) => !i.open.length && !i.reminders.length && !i.done.length && !i.news.length && !i.mail.length && !i.alerts?.length;

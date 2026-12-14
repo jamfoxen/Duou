@@ -51,8 +51,8 @@ Future<void> setupPush() async {
 
 void _open(RemoteMessage m) {
   final d = m.data, chatId = d['chat_id'] ?? '';
-  // Finished tasks and reminders reopen their chat; news and briefs just open Home.
-  if ((d['kind'] == 'done' || d['kind'] == 'reminder') && chatId.isNotEmpty) {
+  // Anything with a chat opens it (alerts come with one to ask about them); briefs just open Home.
+  if (d['kind'] != 'approval' && chatId.isNotEmpty) {
     navigator.currentState?.push(MaterialPageRoute(builder: (_) => ChatScreen(chatId: chatId)));
     return;
   }

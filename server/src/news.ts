@@ -3,7 +3,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { smallJson } from "./small.ts";
 import { sql } from "./db.ts";
-import { notify } from "./push.ts";
+import { alertChat, notify } from "./push.ts";
 
 export const DEFAULT_FEEDS = [
   "https://hnrss.org/frontpage",
@@ -186,7 +186,11 @@ async function record(found: Awaited<ReturnType<typeof confirm>>) {
   for (const userId of new Set(fresh.map((m) => m.userId))) {
     const mine = [...new Map(fresh.filter((m) => m.userId === userId).map((m) => [m.itemId, m])).values()]; // an article two topics matched is one piece of news
     const more = mine.length > 1 ? ` (+${mine.length - 1} more)` : "";
-    void notify(userId, mine[0]!.title, `${mine[0]!.reason}${more}`, { kind: "news" });
+    const top = mine[0]!;
+    const sources = mine.slice(0, 5).map((m) => ({ name: m.title, meta: m.link }));
+    void alertChat(userId, top.title, `${top.reason}${more}`, sources)
+      .catch(() => "")
+      .then((chat_id) => notify(userId, top.title, `${top.reason}${more}`, { kind: "news", chat_id }));
   }
 }
 

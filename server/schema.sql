@@ -224,6 +224,13 @@ create index if not exists watchers_due on watchers (next_at);
 -- Waiting on the PC: the check (or task) runs on the user's PC, and then_do is carried out there once the criteria are met.
 alter table watchers add column if not exists on_pc boolean not null default false;
 alter table watchers add column if not exists then_do text not null default '';
+-- A saved login the server signs in with again when the script fails (an expired session): {login, url, state}.
+alter table watchers add column if not exists relogin jsonb;
+
+-- A chat started from a notification (a watcher, news or mail alert): what the alert said, for Duou's context.
+alter table chats add column if not exists alert text;
+-- The Claude subscription expiry the owner was last warned about.
+alter table users add column if not exists warned_expiry text;
 
 -- What watchers told the user, for the Home brief.
 create table if not exists watch_alerts (

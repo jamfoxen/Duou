@@ -1,5 +1,6 @@
 // Push notifications through Firebase Cloud Messaging (free). Off until firebase-service-account.json exists.
-import { createSign } from "node:crypto";
+import { createSign, randomUUID } from "node:crypto";
+import { DEFAULT_MODEL } from "./agent.ts";
 import { readFileSync } from "node:fs";
 import { pcNotify } from "./link.ts";
 import { inQuietHours, settings, sql } from "./db.ts";
@@ -15,6 +16,21 @@ try {
   account = JSON.parse(readFileSync(new URL("../firebase-service-account.json", import.meta.url), "utf8")) as ServiceAccount;
 } catch {
   console.log("[push] no firebase-service-account.json: notifications are off");
+}
+
+/**
+ * A chat that starts with an alert, so tapping its notification opens it and the user can ask about it.
+ * Its first turn shows the alert as Duou's answer, with where it came from.
+ */
+export async function alertChat(userId: string, title: string, message: string, sources: { name: string; meta: string }[] = []) {
+  const id = randomUUID();
+  const alert = [`${title}: ${message}`, ...sources.map((s) => `Source: ${s.name} ${s.meta}`)].join("\n");
+  const answer = { headline: message, done: title, mood: "neutral", blocks: sources.length ? [{ type: "sources", sources }] : [] };
+  await sql().begin((tx) => [
+    tx`insert into chats (id, user_id, "where", model, title, alert) values (${id}, ${userId}, 'cloud', ${DEFAULT_MODEL}, ${title.slice(0, 80)}, ${alert})`,
+    tx`insert into turns (chat_id, user_id, prompt, answer) values (${id}, ${userId}, ${title}, ${tx.json(answer as never)})`,
+  ]);
+  return id;
 }
 
 export const pushEnabled = () => account !== undefined;
