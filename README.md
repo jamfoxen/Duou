@@ -76,6 +76,8 @@ Each account picks what runs its chats in **Settings → Brain**, and separately
   libgstreamer-plugins-base1.0-dev libsecret-1-dev` on Debian, Ubuntu or Mint, `sudo dnf install clang cmake ninja-build
   gtk3-devel gstreamer1-devel gstreamer1-plugins-base-devel libsecret-devel` on Fedora. For the phone app, the Android SDK
   (`flutter doctor` says what's missing).
+- **Computer use on an X11 desktop** (Cinnamon, MATE, Xfce: no remote desktop portal there): `sudo apt install xdotool`.
+  KDE and GNOME need nothing extra.
 - **Location on a Linux PC:** GeoClue older than 2.7.2 (Mint 22, Ubuntu 24.04) still looks Wi-Fi up with Mozilla's
   shut-down service, so Duou never learns where the PC is. Point it at BeaconDB:
   ```sh

@@ -7,7 +7,8 @@ import 'package:dbus/dbus.dart';
 
 import 'keymap.dart';
 
-/// Seeing and controlling this PC through the desktop's remote desktop portal (KDE asks the user once).
+/// Seeing and controlling this PC through the desktop's remote desktop portal (KDE asks the user once), or on an X11
+/// session, where desktops like Cinnamon and MATE have no such portal, straight through X with xdotool and ximagesrc.
 /// shortcut: one screen, the one the user picks in KDE's dialog; add more streams if multi-screen work is needed.
 class Remote {
   Remote(this.restoreToken, {required this.onClosed});
@@ -24,13 +25,18 @@ class Remote {
   String? _session;
   int _stream = 0, _w = 0, _h = 0, _n = 0;
 
+  /// X11: no portal needed, any app may read the screen and send input. The primary monitor's corner is (_x, _y).
+  final _x11 = Platform.environment['XDG_SESSION_TYPE'] == 'x11';
+  int _x = 0, _y = 0;
+  bool _x11Started = false;
+
   /// The size screenshots are sent at: the screen scaled to fit 1366x768, which models read well.
   (int, int) get shotSize {
     final s = min(1, min(1366 / _w, 768 / _h));
     return ((_w * s).round(), (_h * s).round());
   }
 
-  bool get started => _session != null;
+  bool get started => _session != null || _x11Started;
 
   /// Calls a portal method and waits for its Request's Response.
   Future<Map<String, DBusValue>> _request(String iface, String method, List<DBusValue> args, Map<String, DBusValue> options) async {
@@ -50,6 +56,7 @@ class Remote {
   /// Opens the session: KDE asks which screen to share and whether to allow control, unless it remembers.
   Future<void> start() async {
     if (started) return;
+    if (_x11) return _startX11();
     const rd = 'org.freedesktop.portal.RemoteDesktop';
     final created = await _request(rd, 'CreateSession', [], {'session_handle_token': DBusString('duou${Random().nextInt(1 << 30)}')});
     final session = DBusObjectPath(created['session_handle']!.asString());
@@ -81,7 +88,35 @@ class Remote {
     });
   }
 
+  /// The primary monitor (or the first) from xrandr: what the portal's "pick a screen" gives on KDE.
+  Future<void> _startX11() async {
+    final which = await Process.run('which', ['xdotool']);
+    if (which.exitCode != 0) throw const RemoteError('Computer use on this PC needs xdotool. Install it with: sudo apt install xdotool');
+    final r = await Process.run('xrandr', ['--listactivemonitors']);
+    final lines = '${r.stdout}'.split('\n');
+    final geometry = RegExp(r'(\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)');
+    final m = geometry.firstMatch(lines.firstWhere((l) => l.contains('*'), orElse: () => lines.skip(1).firstOrNull ?? ''));
+    if (m == null) throw const RemoteError('Couldn\'t find the screen with xrandr.');
+    _w = int.parse(m[1]!);
+    _h = int.parse(m[2]!);
+    _x = int.parse(m[3]!);
+    _y = int.parse(m[4]!);
+    _x11Started = true;
+  }
+
+  Future<void> _xdo(List<String> args) async {
+    final r = await Process.run('xdotool', args);
+    if (r.exitCode != 0) throw RemoteError('xdotool failed: ${'${r.stderr}'.trim()}');
+  }
+
+  /// Screenshot pixels to X's, on the primary monitor.
+  List<String> _at(num x, num y) {
+    final (w, h) = shotSize;
+    return ['${(_x + x * _w / w).round()}', '${(_y + y * _h / h).round()}'];
+  }
+
   Future<void> stop() async {
+    _x11Started = false;
     final s = _session;
     _session = null;
     await _closed?.cancel();
@@ -110,7 +145,11 @@ class Remote {
     }
     final file = '${Directory.systemTemp.path}/duou-shot-$pid.jpg';
     final r = await Process.run('gst-launch-1.0', [
-      '-q', 'pipewiresrc', 'path=$_stream', 'num-buffers=1', 'always-copy=true', '!', 'videoconvert', '!', ...crop, 'videoscale', '!',
+      '-q',
+      ...(_x11
+          ? ['ximagesrc', 'startx=$_x', 'starty=$_y', 'endx=${_x + _w - 1}', 'endy=${_y + _h - 1}', 'use-damage=false', 'num-buffers=1']
+          : ['pipewiresrc', 'path=$_stream', 'num-buffers=1', 'always-copy=true']),
+      '!', 'videoconvert', '!', ...crop, 'videoscale', '!',
       'video/x-raw,width=$w,height=$h', '!', 'jpegenc', 'quality=80', '!', 'filesink', 'location=$file',
     ]).timeout(const Duration(seconds: 10));
     if (r.exitCode != 0) throw RemoteError('Couldn\'t take a screenshot: ${'${r.stderr}'.trim()}');
@@ -121,6 +160,7 @@ class Remote {
 
   /// Moves the pointer to (x, y) in screenshot pixels.
   Future<void> move(num x, num y) {
+    if (_x11) return _xdo(['mousemove', ..._at(x, y)]);
     final (w, h) = shotSize;
     return _rd('NotifyPointerMotionAbsolute', [DBusUint32(_stream), DBusDouble(x * _w / w), DBusDouble(y * _h / h)]);
   }
@@ -129,6 +169,7 @@ class Remote {
 
   Future<void> click(num x, num y, {String button = 'left', int count = 1}) async {
     await move(x, y);
+    if (_x11) return _xdo(['click', '--repeat', '$count', {'right': '3', 'middle': '2'}[button] ?? '1']);
     for (var i = 0; i < count; i++) {
       await _rd('NotifyPointerButton', [DBusInt32(_buttons[button] ?? 0x110), const DBusUint32(1)]);
       await _rd('NotifyPointerButton', [DBusInt32(_buttons[button] ?? 0x110), const DBusUint32(0)]);
@@ -138,6 +179,8 @@ class Remote {
   /// Scrolls at (x, y): positive steps go down (or right).
   Future<void> scroll(num x, num y, int steps, {bool horizontal = false}) async {
     await move(x, y);
+    // X scrolls with buttons: 4 up, 5 down, 6 left, 7 right.
+    if (_x11) return _xdo(['click', '--repeat', '${steps.abs()}', horizontal ? (steps > 0 ? '7' : '6') : (steps > 0 ? '5' : '4')]);
     await _rd('NotifyPointerAxisDiscrete', [DBusUint32(horizontal ? 1 : 0), DBusInt32(steps)]);
   }
 
@@ -191,13 +234,24 @@ class Remote {
   }
 
   Future<void> type(String text) async {
+    if (_x11) return _xdo(['type', '--delay', '12', '--', text]);
     for (final c in text.runes) {
       await _press([c == 10 ? 0xff0d : c == 9 ? 0xff09 : Keymap.keysymOf(c)]);
     }
   }
 
   /// Presses a combination like "ctrl+l", "alt+tab" or "Return".
-  Future<void> key(String combo) => _press([for (final k in combo.split('+')) keysym(k.trim())]);
+  Future<void> key(String combo) => _x11
+      ? _xdo(['key', '--', [for (final k in combo.split('+')) _xNames[k.trim().toLowerCase()] ?? k.trim()].join('+')])
+      : _press([for (final k in combo.split('+')) keysym(k.trim())]);
+
+  /// The names the model uses, as X keysym names for xdotool. Letters, digits and F1-F12 are the same in both.
+  static const _xNames = {
+    'control': 'ctrl', 'meta': 'super', 'win': 'super', 'enter': 'Return', 'return': 'Return', 'tab': 'Tab',
+    'escape': 'Escape', 'esc': 'Escape', 'backspace': 'BackSpace', 'delete': 'Delete', 'space': 'space', 'up': 'Up',
+    'down': 'Down', 'left': 'Left', 'right': 'Right', 'home': 'Home', 'end': 'End', 'pageup': 'Prior', 'page_up': 'Prior',
+    'pagedown': 'Next', 'page_down': 'Next', 'insert': 'Insert',
+  };
 
   static const _named = {
     'ctrl': 0xffe3, 'control': 0xffe3, 'shift': 0xffe1, 'alt': 0xffe9, 'super': 0xffeb, 'meta': 0xffeb, 'win': 0xffeb,

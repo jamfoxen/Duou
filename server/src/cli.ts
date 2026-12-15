@@ -39,7 +39,9 @@ export async function cliTurn(o: { model: string; session: string | null; prompt
       system: o.system ?? SYSTEM_PROMPT,
       prompt,
       session_id: o.session ?? undefined,
-      mcp_config: JSON.stringify({ mcpServers: { duou: { type: "http", url } } }),
+      // timeout: Claude Code aborts a tool that's silent for 300 s by default (our SSE pings don't count), and use_computer
+      // runs a whole computer task, like a chess game, in one call. Its step limit ends it well before an hour.
+      mcp_config: JSON.stringify({ mcpServers: { duou: { type: "http", url, timeout: 60 * 60_000 } } }),
       allowed_tools: ["mcp__duou", "WebSearch"],
     }) as AsyncIterable<{ type: string; message?: { content?: { type: string; name?: string; input?: { query?: string } }[] } }>) {
       if (e.type === "assistant") for (const b of e.message?.content ?? []) if (b.name === "WebSearch") o.step(`Searching for ${String(b.input?.query ?? "").slice(0, 48)}`);

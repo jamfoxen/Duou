@@ -69,11 +69,18 @@ class _UpdatePillState extends State<UpdatePill> {
   }
 
   Future<void> _update() async {
+    if (_busy) return;
     setState(() => _busy = true);
     final problem = await installUpdate().catchError((Object e) => '$e');
     if (!mounted) return;
-    setState(() => _busy = false);
-    if (problem != null) toast(context, problem);
+    if (problem != null) {
+      setState(() => _busy = false);
+      return toast(context, problem);
+    }
+    // Started: the installer closes this app (PC) or Android's installer is open (phone). Until then a second tap
+    // would start a second install, so it stays Updating; free again after a minute, like when the install was cancelled.
+    await Future<void>.delayed(const Duration(minutes: 1));
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
