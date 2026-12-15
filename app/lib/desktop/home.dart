@@ -41,7 +41,7 @@ class DesktopHome extends StatefulWidget {
 class _DesktopHomeState extends State<DesktopHome> {
   late HomeData? _home = widget.initial;
   String? _error;
-  final _composer = TextEditingController();
+  final _composer = CommandController(); // /temp and /computer show in colour, like in a chat
   late final _life = AppLifecycleListener(onResume: _load);
 
   @override
@@ -188,11 +188,12 @@ class _DesktopHomeState extends State<DesktopHome> {
                 ),
                 Positioned(
                   bottom: 28,
-                  left: 0,
-                  right: 0,
+                  left: 24,
+                  right: 24,
                   child: Center(
-                    child: SizedBox(
-                      width: 640,
+                    // At most 640: a narrow window's panel is smaller than that, and a fixed width spilled past its edges.
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 640),
                       child: Composer(controller: _composer, onSend: _sendComposer, onAttach: _chat),
                     ),
                   ),

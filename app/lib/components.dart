@@ -825,8 +825,50 @@ class Composer extends StatelessWidget {
   final bool busy;
   final FocusNode? focus;
 
+  /// Puts [command] in place of the "/word" being typed, ready for the message after it.
+  void _pick(String command) {
+    final t = controller.text, at = t.lastIndexOf('/');
+    final text = '${t.substring(0, at)}$command ';
+    controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    focus?.requestFocus();
+  }
+
   @override
-  Widget build(BuildContext context) => Row(children: [
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: controller,
+        builder: (context, value, bar) {
+          final hints = commandHints(value.text);
+          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (hints.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: C.mist,
+                  borderRadius: BorderRadius.circular(20),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    for (final c in hints)
+                      InkWell(
+                        onTap: () => _pick(c),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          child: Row(children: [
+                            Text(c, style: body(15, weight: FontWeight.w700, color: C.cobalt)),
+                            const SizedBox(width: 12),
+                            Expanded(child: Text(commands[c]!, style: body(14, color: C.faint), overflow: TextOverflow.ellipsis)),
+                          ]),
+                        ),
+                      ),
+                  ]),
+                ),
+              ),
+            bar!,
+          ]);
+        },
+        child: _bar(),
+      );
+
+  Widget _bar() => Row(children: [
         if (onAttach != null) ...[
           Material(
             color: C.mist,
@@ -885,18 +927,31 @@ class Composer extends StatelessWidget {
 }
 
 /// Chat commands, read at the start of a message (the server reads them the same way).
-const commands = {'/temp', '/computer'};
+const commands = {
+  '/temp': 'Temporary chat: nothing is kept once you close it',
+  '/computer': 'Do it on your PC, with Duou using the screen',
+};
 final _command = RegExp(r'\s*/\w+(?=\s|$)');
 
 /// A message with its leading commands ("/temp /computer ..."), if it has any, picked out in [color] and bolder.
 TextSpan? commandSpan(String text, TextStyle style, Color color) {
   final spans = <TextSpan>[];
   var at = 0;
-  for (Match? m; (m = _command.matchAsPrefix(text, at)) != null && commands.contains(m![0]!.trim().toLowerCase()); at = m.end) {
+  for (Match? m; (m = _command.matchAsPrefix(text, at)) != null && commands.containsKey(m![0]!.trim().toLowerCase()); at = m.end) {
     spans.add(TextSpan(text: m[0], style: TextStyle(color: color, fontWeight: FontWeight.w700)));
   }
   if (spans.isEmpty) return null;
   return TextSpan(style: style, children: [...spans, TextSpan(text: text.substring(at))]);
+}
+
+/// The commands that fit what's being typed: a "/word" at the start, or after other commands, with nothing after it yet.
+List<String> commandHints(String text) {
+  final m = RegExp(r'^((?:\s*/\w+\s+)*)\s*(/\w*)$').firstMatch(text);
+  if (m == null) return const [];
+  final before = m[1]!.trim().toLowerCase().split(RegExp(r'\s+')).where((c) => c.isNotEmpty).toSet();
+  if (!before.every(commands.containsKey)) return const [];
+  final typed = m[2]!.toLowerCase();
+  return [for (final c in commands.keys) if (c.startsWith(typed) && !before.contains(c)) c];
 }
 
 /// The composer's text: a command shows as one while it's typed.
