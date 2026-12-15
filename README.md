@@ -68,6 +68,20 @@ Each account picks what runs its chats in **Settings → Brain**, and separately
 
 ## Get started
 
+### Prerequisites
+
+- **Server:** [Docker](https://docs.docker.com/engine/install/) and an [Anthropic API key](https://console.anthropic.com/).
+- **Building the apps:** the [Flutter SDK](https://docs.flutter.dev/get-started/install). For the PC app, also
+  Flutter's Linux build tools: `sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev` on Debian, Ubuntu
+  or Mint, `sudo dnf install clang cmake ninja-build gtk3-devel` on Fedora. For the phone app, the Android SDK
+  (`flutter doctor` says what's missing).
+- **Location on a Linux PC:** GeoClue older than 2.7.2 (Mint 22, Ubuntu 24.04) still looks Wi-Fi up with Mozilla's
+  shut-down service, so Duou never learns where the PC is. Point it at BeaconDB:
+  ```sh
+  sudo sed -i 's|^#url=https://location.services.mozilla.com.*|url=https://api.beacondb.net/v1/geolocate|' /etc/geoclue/geoclue.conf
+  sudo systemctl restart geoclue
+  ```
+
 ### 1. Run the server, once
 
 You need Docker and an [Anthropic API key](https://console.anthropic.com/).

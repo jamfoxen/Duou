@@ -28,7 +28,7 @@ class FakeApi extends DuouApi {
       );
 
   @override
-  Stream<AiEvent> chat(String message, {String? chatId, List<Picked> attachments = const []}) async* {
+  Stream<AiEvent> chat(String message, {String? chatId, List<Picked> attachments = const [], String? where}) async* {
     sent.add(message);
     yield const ChatStarted('c2', 'cloud');
     await Future<void>.delayed(const Duration(milliseconds: 300));

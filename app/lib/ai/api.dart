@@ -84,6 +84,7 @@ typedef PastTurn = ({String prompt, Answer? answer, List<String> steps});
 class DuouApi {
   static const base = String.fromEnvironment('DUOU_API', defaultValue: 'http://127.0.0.1:8787');
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  static const _silence = Duration(seconds: 60);
   final _store = const FlutterSecureStorage();
   String? _token;
 
@@ -205,7 +206,9 @@ class DuouApi {
       yield ErrorEvent(msg is String ? msg : 'Server said ${res.statusCode}');
       return;
     }
-    await for (final line in res.transform(utf8.decoder).transform(const LineSplitter())) {
+    // The server pings every 25 s: a minute of silence is a dead connection (the PC slept, Wi-Fi changed), so give up
+    // and let the caller catch up on the saved turn instead of thinking forever.
+    await for (final line in res.transform(utf8.decoder).transform(const LineSplitter()).timeout(_silence)) {
       if (!line.startsWith('data: ')) continue;
       final e = parseEvent(jsonDecode(line.substring(6)) as Map<String, dynamic>);
       if (e != null) yield e;
@@ -294,7 +297,8 @@ class DuouApi {
     final now = DateTime.now(), off = now.timeZoneOffset;
     final sign = off.isNegative ? '-' : '+';
     final hh = off.inHours.abs().toString().padLeft(2, '0'), mm = (off.inMinutes.abs() % 60).toString().padLeft(2, '0');
-    final pos = await _where();
+    // Capped as a whole: on Linux, GeoClue's permission and last-known calls can hang with no time limit of their own.
+    final pos = await _where().timeout(const Duration(seconds: 5), onTimeout: () => _pos);
     return {
       'now': '${now.toIso8601String().split('.').first}$sign$hh:$mm',
       'timezone': now.timeZoneName,
@@ -354,7 +358,7 @@ class DuouApi {
         }
         wait = 2;
         // Pings every 25 s come through as lines too, so a sign-out ends this soon.
-        await for (final line in res.transform(utf8.decoder).transform(const LineSplitter())) {
+        await for (final line in res.transform(utf8.decoder).transform(const LineSplitter()).timeout(_silence)) {
           if (_token == null) break;
           if (line.startsWith('data: ')) _onLink(jsonDecode(line.substring(6)) as Map<String, dynamic>);
         }

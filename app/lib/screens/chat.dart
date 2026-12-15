@@ -154,6 +154,32 @@ class ChatSession extends ChangeNotifier {
     }
   }
 
+  /// Opened while a turn this screen didn't send still runs (from the sidebar, say): show Duou working, then the
+  /// turns saved after the first [known] once the server is done.
+  Future<void> resume(int known) async {
+    final t = _Turn('', const []);
+    busy = true;
+    turns.add(t);
+    _changed();
+    // Same pace and limit as _catchUp.
+    for (var i = 0; i < 1200 && t.working; i++) {
+      await Future<void>.delayed(const Duration(seconds: 3));
+      try {
+        final h = await ai.history(chatId!);
+        if (h.busy) continue;
+        turns
+          ..remove(t)
+          ..addAll(h.turns.skip(known).map(_Turn.past));
+        t.error = ''; // done: the placeholder is gone, this just ends the loop
+      } on Exception {
+        // offline for now: try again
+      }
+    }
+    if (t.working) t.error = 'Lost the connection to the server.';
+    busy = false;
+    _changed();
+  }
+
   Future<void> _reveal(_Turn t, Answer a) async {
     final words = a.headline.split(' ');
     for (var i = 1; i <= words.length; i++) {
@@ -225,6 +251,7 @@ class _ChatScreenState extends State<ChatScreen> {
           _turns.insertAll(0, past.turns.map(_Turn.past)); // before a prompt sent meanwhile
           _s.where = past.where;
         });
+        if (past.busy && !_s.busy) _s.resume(past.turns.length).ignore();
         WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(_scroll.position.maxScrollExtent) : null);
       }, onError: (Object e) => mounted ? toast(context, '$e') : null);
     }
@@ -458,7 +485,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: AttachmentTile(att.name, att.meta, photo: att.photo),
               ),
             ),
-          _Reveal(
+          // No prompt: a turn still running from before this screen opened, until it's saved.
+          if (t.prompt.isNotEmpty) _Reveal(
             child: Align(
               alignment: Alignment.centerRight,
               child: Container(

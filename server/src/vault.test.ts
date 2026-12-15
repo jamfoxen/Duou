@@ -14,3 +14,8 @@ test("location scrubs at other precisions too", () => {
   assert.equal(scrub('{"lat":"54.6872","lon":"-25.28","at":"54.68721,-25.27973"}', v), '{"lat":"&location.lat&","lon":"-25.28","at":"&location&"}');
   assert.equal(locationVault(undefined).values.size, 0);
 });
+
+test("short values aren't scrubbed, so output stays readable", () => {
+  const v = makeVault({ billing: { visa: { cvc: "123" } }, addresses: { home: { apartment: "4", country: "LT", street: "Gedimino 9" } } });
+  assert.equal(scrub("RESULT: 4 files, 1234 bytes, Gedimino 9", v), "RESULT: 4 files, 1234 bytes, &addresses.home.street&");
+});

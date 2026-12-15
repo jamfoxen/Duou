@@ -228,8 +228,16 @@ async function checkReplies(a: Account) {
 }
 
 export function startMailWatch(client: Anthropic, everyMs = 5 * 60_000) {
-  const run = () => pollMail(client).catch((e) => console.warn("[mail] poll failed", e));
-  void run();
+  // A check still going (slow mail server or model) isn't started again: both would alert on the same mail.
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    void pollMail(client)
+      .catch((e) => console.warn("[mail] poll failed", e))
+      .finally(() => (running = false));
+  };
+  run();
   return setInterval(run, everyMs);
 }
 

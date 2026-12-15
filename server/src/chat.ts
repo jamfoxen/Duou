@@ -236,6 +236,8 @@ export function leadingCommands(message: string) {
 /** Runs one turn to the end, even if the phone drops off. Returns the answer's headline, if any. */
 export async function runTurn(client: Anthropic, user: User, req: TurnRequest, send: Send, signal: AbortSignal) {
   // Commands, any number in any order at the start: /temp keeps nothing of the chat once it's closed.
+  // Before anything changes: /temp into a running chat would otherwise delete its turns, then be refused.
+  if (req.chat_id && busy.has(req.chat_id)) throw new Forbidden("I'm still on your last message in this chat.");
   const { found, rest } = leadingCommands(req.message);
   const temp = found.has("temp");
   // /computer: the task goes to the computer agent, so it isn't done with curl or the sandbox's browser instead. Saved as typed.

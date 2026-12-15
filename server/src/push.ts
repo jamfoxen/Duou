@@ -33,8 +33,6 @@ export async function alertChat(userId: string, title: string, message: string, 
   return id;
 }
 
-export const pushEnabled = () => account !== undefined;
-
 export async function addDevice(userId: string, token: string) {
   await sql()`insert into devices (token, user_id) values (${token}, ${userId})
     on conflict (token) do update set user_id = excluded.user_id`;

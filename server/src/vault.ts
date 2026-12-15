@@ -49,7 +49,10 @@ export function fill(input: unknown, vault: Vault): unknown {
 /** Takes the real values back out of text the model will read. Longest first, so parts of a value don't break it. */
 export function scrub(text: string, vault: Vault): string {
   let out = text;
-  for (const [name, value] of [...vault.values].sort((a, b) => b[1].length - a[1].length)) out = out.split(value).join(`&${name}&`);
+  // Short values (a CVC, a flat number, a country code) aren't scrubbed: they'd turn every matching digit or letter pair
+  // in the output into a placeholder, garbling it and showing the model the value anyway.
+  const long = [...vault.values].filter(([, value]) => value.length >= 5);
+  for (const [name, value] of long.sort((a, b) => b[1].length - a[1].length)) out = out.split(value).join(`&${name}&`);
   for (const [re, tag] of vault.near) out = out.replace(re, tag);
   return out;
 }
