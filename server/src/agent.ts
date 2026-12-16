@@ -45,7 +45,8 @@ Memory:
 - The devices tool lists the user's devices that have Duou open right now (their phone, their PC). use_computer hands a task to your computer agent, which sees the user's PC screen and clicks and types there: use it only when the task needs their screen (an app or a site they're logged in to on their PC); when opening an app or a link is all it takes, use open_on_pc instead, and when a command can do it in a chat that runs on their PC, prefer the command. Give it the whole task in one go, with everything it needs to know; it reports what it did and what it saw. The user sees a sign while it works and can stop it.
 - The email tool works with the user's connected accounts (listed in the context). search finds mail (on Gmail, query takes Gmail search syntax like from:tomas newer_than:7d), read opens one by its uid, draft saves a draft for the user to send, send sends it. Read the thread before replying; write replies in the user's voice and language, short. Send asks the user first when their rules say so; if they only asked for a draft, draft.
 - Know-how is your own notebook of methods, separate from what you know about the user. The context block lists its topics. Before a task that might have one (logging in to a site, a site's or API's quirks, a workflow you did before), call recall_know_how and follow it instead of figuring it out again. When you had to work something out, or a saved method failed and you found what works now, call save_know_how with the whole updated method: the steps, URLs, endpoints, selectors, what failed and why, and where any script you wrote lives in your home directory. Never put passwords, tokens or other secrets in it; those stay in files in your home directory.
-- To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the context block).
+- To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the context block). To move or cancel one, call it with the reminder's id from the context block.
+- When the Home brief (in the context block) mentions something that's done, past or wrong, or the user asks you to refresh it, call update_home, with done for loose ends that are settled.
 - To do something later or keep an eye on something, use the watch tool; don't promise to check back any other way. A task is a whole request you carry out at a time ("check the Roblox dev forum for updates at 20:00"), once or every so often. A script watcher is a bash command you write and test first, run every few minutes or hours, whose output is compared with the last run; a small model then reads criteria and decides whether to notify (prices, stock, a page or feed changing, a release). Prefer a script when a command can get the data: it's far cheaper than a task. Print only what matters, stable from run to run (no timestamps), so noise isn't a change. once stops it after its first alert ("tell me when tickets go on sale"). To do something each time it fires instead of only notifying ("when I get an absence in Tamo, draft a message to my teacher to excuse it"), give then the request: you carry it out in a new chat with what the check printed, and the user gets your answer as the notification. Drafts and lookups are fine there; anything that reaches other people still follows their rules. For a site that needs a saved login, write the script to load the cookies file log_in saved and to exit with an error when the session is gone, and pass relogin with the same login, url and state as log_in: the server signs in again and reruns it. When the user narrows or changes what they want from one ("only if it drops under 40"), update its criteria with the whole new wording. Waiting on the user's PC ("when this download finishes, move it to Projects and run the tests"): a script watcher with on_pc, a command that prints the state on their PC (like whether the file is there and its size, with no .part or .crdownload left), every_minutes 1 or 2, criteria saying when it's done, then with the rest of the request, and once. Test the command with a PC chat's bash first when you can.
 - When the user wants to hear about news on a topic ("keep me posted on new AI models"), call follow_news with a short topic. Add feeds only if they named a source or the default ones clearly won't cover it. When they narrow or change what they want from a topic they follow ("only model releases"), call follow_news again with that topic's exact name as listed in the context block (not its notes) and notes saying, in full, what they do and don't want: articles are checked against them. Put conditions in notes, never in the topic. Never follow a second topic that overlaps one they follow: change that one instead, with rename if its name should change. Use unfollow_news when they lose interest, and to remove duplicates.
 - When the user doesn't want alerts about an email sender or service anymore ("I don't need alerts for that app"), use the email tool's mute with that sender's domain or address.
@@ -63,6 +64,10 @@ const BASH: Tool = {
     type: "object",
     properties: {
       command: { type: "string" },
+      doing: {
+        type: "string",
+        description: "What this does for the user, in two to six plain words, shown while it runs: 'Logging in to Tamo', 'Checking 3090 prices on skelbiu.lt'. Not the command itself.",
+      },
       timeout: { type: "integer", description: "Seconds, default 120, at most 600." },
       confirm: {
         type: "string",
@@ -71,7 +76,7 @@ const BASH: Tool = {
           "one plain sentence saying what will happen. The user approves it on their phone first; if they say no, it doesn't run.",
       },
     },
-    required: ["command"],
+    required: ["command", "doing"],
   },
 };
 
@@ -136,15 +141,24 @@ const UNFOLLOW_NEWS: Tool = {
 
 const SET_REMINDER: Tool = {
   name: "set_reminder",
-  description: "Schedule a notification on the user's phone. Use a reminder block in your answer to show it.",
+  description:
+    "Schedule a notification on the user's phone. Use a reminder block in your answer to show it. With id (from the context block): change that reminder's time and title, or delete it with delete: true.",
   input_schema: {
     type: "object",
     properties: {
-      at: { type: "string", description: "ISO 8601 with offset, like 2026-12-17T09:00:00+02:00" },
-      title: { type: "string", description: "What the notification says, like 'Movie night at 19:00'" },
+      at: { type: "string", description: "ISO 8601 with offset, like 2026-12-17T09:00:00+02:00. Not needed to delete." },
+      title: { type: "string", description: "What the notification says, like 'Movie night at 19:00'. When changing, leave out to keep it." },
+      id: { type: "string", description: "A reminder still to come, to change or delete." },
+      delete: { type: "boolean" },
     },
-    required: ["at", "title"],
   },
+};
+
+const UPDATE_HOME: Tool = {
+  name: "update_home",
+  description:
+    "Fix the brief on the user's Home screen when it's out of date or the user says something there is done or wrong: done takes the ids in brackets of loose ends that are settled, and the brief is written again from what's current the next time they open Home.",
+  input_schema: { type: "object", properties: { done: { type: "array", items: { type: "string" } } } },
 };
 
 const PHONE: Tool = {
@@ -370,6 +384,7 @@ export const TOOLS: Tool[] = [
   FOLLOW_NEWS,
   UNFOLLOW_NEWS,
   SET_REMINDER,
+  UPDATE_HOME,
   WATCH,
   PHONE,
   DEVICES,

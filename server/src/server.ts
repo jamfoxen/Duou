@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { join } from "node:path";
 import QRCode from "qrcode";
 import { brief } from "./brief.ts";
-import { decide, Forbidden, isBusy, phoneDone, runTurn, stopTurn, waiting, type TurnRequest } from "./chat.ts";
+import { decide, Forbidden, isBusy, phoneDone, runningPrompt, runTurn, stopTurn, waiting, type TurnRequest } from "./chat.ts";
 import { checkPassword, checkSignup, failed, hashPassword, hashToken, lockedOut, newToken } from "./auth.ts";
 import { authorize, mergeSettings, migrate, ownerJobs, ownsChat, settings, sql, type User } from "./db.ts";
 import { addAccount, deleteAccount, listAccounts, startMailWatch } from "./mail.ts";
@@ -64,10 +64,13 @@ async function chat(req: IncomingMessage, res: ServerResponse, user: User) {
   };
   try {
     const headline = await runTurn(client, user, body as unknown as TurnRequest, send, ac.signal);
-    // Phone left mid-task (app closed, screen locked): tell it the result.
-    if (ac.signal.aborted && headline) void notify(user.id, "Duou finished", headline, { kind: "done", chat_id: chatId });
+    // Every reply also comes as a notification to the kind of device that asked, so one read later still shows as
+    // unread (the launcher's dot, the PC's tray). Apps in front don't show it: Firebase keeps it from a phone app
+    // that's open, and the PC app skips it while its window has focus.
+    const to = parseDevice((body.context as { device?: unknown } | undefined)?.device)?.kind;
+    if (headline) void notify(user.id, "Duou finished", headline, { kind: "done", chat_id: chatId }, { to });
     // Seen live, so it isn't news on Home: "done while you were away" is only what finished after the phone left.
-    else await sql()`update users set last_seen = now() where id = ${user.id}`.catch(() => {});
+    if (!ac.signal.aborted) await sql()`update users set last_seen = now() where id = ${user.id}`.catch(() => {});
   } catch (e) {
     console.error(e);
     send({
@@ -345,7 +348,15 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
       sql()`select prompt, answer, steps, created_at from turns where chat_id = ${chatPath[1]!} order by id`,
       sql()<{ where: string }[]>`select "where" from chats where id = ${chatPath[1]!}`,
     ]);
-    return json(res, 200, { turns, where: chat?.where ?? "cloud", busy: isBusy(chatPath[1]!) });
+    const id = chatPath[1]!;
+    // Mid-turn: what it's on and what it waits for, so an app that opens it now can show it and the approval.
+    return json(res, 200, {
+      turns,
+      where: chat?.where ?? "cloud",
+      busy: isBusy(id),
+      prompt: runningPrompt(id),
+      approvals: waiting(user.id).filter((a) => a.chat_id === id),
+    });
   }
 
   if (method === "POST" && url.pathname === "/chat/stop") {

@@ -9,6 +9,7 @@ test("step labels read like the trail", () => {
   assert.equal(stepLabel("web_fetch", { url: "https://www.stops.lt/vilnius" }), "Reading stops.lt");
   assert.equal(stepLabel("bash", { command: "x".repeat(80) }).length, "Running ".length + 48);
   assert.equal(stepLabel("mystery", {}), "Using mystery");
+  assert.equal(stepLabel("bash", { command: "cd ~/x && python3 tamo.py", doing: "Logging in to Tamo" }), "Logging in to Tamo");
 });
 
 test("context carries rules, facts and threads", () => {
@@ -47,6 +48,16 @@ test("context has local weekday, and location only as placeholders", () => {
   assert.doesNotMatch(t, /54\.68|25\.27/);
   assert.match(contextText({}), /location: unknown/);
   assert.match(contextText({}, { facts: [], threads: [], know_how: ["tamo.lt: log in and read grades"] }), /know-how[^]*- tamo\.lt: log in/);
+  // Ids, so Duou can change a reminder or settle a loose end that's stale on Home.
+  const m = contextText({}, {
+    facts: [],
+    threads: [{ chat_id: "c1", title: "Dentist", summary: "Booked", loose_end: "Pay the bill", updated_at: "2026-12-01", kept: false }],
+    reminders: ["r1: 2026-12-17T07:00 UTC, Dentist"],
+    brief: ["You still need to pay the dentist."],
+  });
+  assert.match(m, /Loose end \[c1\]: Pay the bill/);
+  assert.match(m, /set_reminder and the id[^]*- r1: /);
+  assert.match(m, /update_home[^]*pay the dentist/);
 });
 
 test("a cut-off turn still leaves a conversation the API accepts", () => {

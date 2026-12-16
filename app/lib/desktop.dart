@@ -30,6 +30,7 @@ Future<void> main(List<String> args) async {
     final chat = '${e['chat_id'] ?? ''}', context = navigator.currentContext;
     if (chat.isNotEmpty && context != null && context.mounted) unawaited(openDesktopChat(context, chatId: chat));
   };
+  ai.inFront = pcPrefs.inFront;
   await looks.load();
   await pcPrefs.load();
   // Started at login: straight to the tray when there is one, so it's there for computer use without a window in the way.

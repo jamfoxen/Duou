@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
 import 'phone.dart';
+import 'ai/api.dart';
 import 'ai/blocks.dart';
+import 'paste.dart';
 import 'state.dart';
 import 'theme.dart';
 
@@ -818,10 +821,13 @@ class ThreadCard extends StatelessWidget {
 }
 
 class Composer extends StatelessWidget {
-  const Composer({super.key, required this.controller, required this.onSend, this.onAttach, this.busy = false, this.focus});
+  const Composer({super.key, required this.controller, required this.onSend, this.onAttach, this.onFiles, this.busy = false, this.focus});
   final TextEditingController controller;
   final VoidCallback onSend;
   final VoidCallback? onAttach;
+
+  /// Photos and files pasted in, or put in by the phone's keyboard.
+  final void Function(List<Picked>)? onFiles;
   final bool busy;
   final FocusNode? focus;
 
@@ -888,9 +894,17 @@ class Composer extends StatelessWidget {
             decoration: BoxDecoration(color: C.mist, borderRadius: BorderRadius.circular(27)),
             child: Row(children: [
               Expanded(
-                child: TextField(
+                child: _pasting(TextField(
                   controller: controller,
                   focusNode: focus,
+                  contentInsertionConfiguration: onFiles == null
+                      ? null
+                      : ContentInsertionConfiguration(
+                          allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+                          onContentInserted: (c) {
+                            if (insertedFile(c) case final p?) onFiles!([p]);
+                          },
+                        ),
                   minLines: 1,
                   maxLines: 4,
                   textInputAction: TextInputAction.send,
@@ -902,7 +916,7 @@ class Composer extends StatelessWidget {
                     hintText: 'Reply to Duou',
                     hintStyle: body(16, weight: FontWeight.w500, color: C.placeholder),
                   ),
-                ),
+                )),
               ),
               const SizedBox(width: 8),
               Material(
@@ -924,6 +938,31 @@ class Composer extends StatelessWidget {
           ),
         ),
       ]);
+
+  /// On the PC, Ctrl+V with a photo or files copied attaches them; text pastes as usual.
+  Widget _pasting(Widget field) => onFiles == null || !Platform.isLinux
+      ? field
+      : Actions(actions: {PasteTextIntent: _PasteFiles(onFiles!)}, child: field);
+}
+
+class _PasteFiles extends ContextAction<PasteTextIntent> {
+  _PasteFiles(this.onFiles);
+  final void Function(List<Picked>) onFiles;
+
+  @override
+  Future<void> invoke(PasteTextIntent intent, [BuildContext? context]) async {
+    final text = callingAction; // the field's own paste, for text; only set during this call
+    try {
+      final files = await clipboardFiles();
+      if (files.isEmpty) {
+        text?.invoke(intent);
+      } else {
+        onFiles(files);
+      }
+    } on IOException catch (e) {
+      if (context != null && context.mounted) toast(context, e is FileSystemException ? e.message : 'Couldn\'t paste that: $e');
+    }
+  }
 }
 
 /// Chat commands, read at the start of a message (the server reads them the same way).

@@ -44,12 +44,14 @@ export interface TurnRequest {
 export class Forbidden extends Error {}
 
 const pending = new Map<string, { resolve: (allow: boolean) => void; userId: string; chatId: string; id: string; title: string; detail: string }>();
-const busy = new Set<string>();
+const busy = new Map<string, string>(); // chat id → the message it's working on
 const stopped = new Set<string>();
 
 /** The user closed the chat mid-turn: end it, kill what it's running, and turn down what it's waiting on. */
 /** Whether a turn is still running in this chat, like after the phone locked mid-turn. Cleared only once the turn is saved. */
 export const isBusy = (chatId: string) => busy.has(chatId);
+/** The message a running turn is on, for an app that opens the chat mid-turn. */
+export const runningPrompt = (chatId: string) => busy.get(chatId);
 
 export async function stopTurn(userId: string, chatId: string) {
   if (!busy.has(chatId)) return false;
@@ -262,7 +264,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     send({ type: "done" });
     return headline;
   }
-  busy.add(chat.id);
+  busy.set(chat.id, req.message);
 
   const gpt = isGpt(chat.model);
   const costBefore = chat.cost;
@@ -366,12 +368,13 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
         ).catch((e) => console.warn(`[${chat.id}] couldn't save the conversation`, e));
       }
       const answer = out.answer;
-      const final = wasStopped ? null : answer ?? (out.text.trim() ? { headline: out.text.trim(), done: "Finished", mood: "neutral", blocks: [] } : null);
+      // A stop that came after the answer was written is too late to matter: keep the answer.
+      const final = answer ?? (wasStopped || !out.text.trim() ? null : { headline: out.text.trim(), done: "Finished", mood: "neutral", blocks: [] });
       if (final && !failed) send({ type: "answer", ...final });
       send({ type: "done" });
       if (!chat.temp) await saveTurn(user, chat.id, req.message, final, steps, prefs).catch((e) => console.warn(`[${chat.id}] save failed`, e));
       console.log(`[${chat.id.slice(0, 8)}] ${viaCli ? "claude code" : chat.model}, ${steps.length} steps, chat total ${chat.cost.toFixed(1)}¢${wasStopped ? ", stopped" : ""}`);
-      if (wasStopped) return ""; // nothing to tell the user: they stopped it
+      if (wasStopped && !answer) return ""; // nothing to tell the user: they stopped it
     } finally {
       busy.delete(chat.id);
     }
@@ -585,11 +588,32 @@ async function runTool(
         return { text: await watchTool(user.id, input), error: false };
       }
       case "set_reminder": {
+        const id = str(input.id);
+        if (id && input.delete === true) {
+          const gone = await sql()`delete from reminders where id = ${id} and user_id = ${user.id} and not sent returning id`.catch(() => []);
+          if (!gone.length) return { text: "No reminder still to come has that id.", error: true };
+          step("Deleted a reminder");
+          return { text: "Reminder deleted.", error: false };
+        }
         const at = new Date(str(input.at));
         if (Number.isNaN(at.getTime()) || at.getTime() < Date.now() - 60_000) return { text: "at must be a future ISO time with offset", error: true };
+        if (id) {
+          const changed = await sql()`update reminders set at = ${at}, title = ${str(input.title) || sql()`title`}
+            where id = ${id} and user_id = ${user.id} and not sent returning id`.catch(() => []);
+          if (!changed.length) return { text: "No reminder still to come has that id.", error: true };
+          step(`Reminder moved to ${at.toISOString().slice(0, 16).replace("T", " ")} UTC`);
+          return { text: "Reminder changed.", error: false };
+        }
         await sql()`insert into reminders (user_id, chat_id, at, title) values (${user.id}, ${chatId}, ${at}, ${str(input.title) || "Reminder"})`;
         step(`Reminder set for ${at.toISOString().slice(0, 16).replace("T", " ")} UTC`);
         return { text: "Reminder saved. The phone gets a notification at that time.", error: false };
+      }
+      case "update_home": {
+        const done = Array.isArray(input.done) ? input.done.filter((d): d is string => typeof d === "string") : [];
+        if (done.length) await sql()`update threads set loose_end = null where user_id = ${user.id} and chat_id in ${sql()(done)}`;
+        await sql()`update users set brief_key = null where id = ${user.id}`; // the next Home visit writes it again
+        step("Updating your Home brief");
+        return { text: "Home writes a fresh brief the next time the user opens it.", error: false };
       }
       default:
         return { text: `There is no tool called ${call.name}.`, error: true };
@@ -724,7 +748,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 export function stepLabel(tool: string, input: Record<string, unknown>) {
   switch (tool) {
     case "bash":
-      return `Running ${clip(firstLine(str(input.command)), 48)}`;
+      return clip(str(input.doing).trim(), 60) || `Running ${clip(firstLine(str(input.command)), 48)}`;
     case "web_search":
       return `Searching for ${clip(str(input.query), 48)}`;
     case "web_fetch":
@@ -792,8 +816,10 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
     lines.push(
       "",
       "Recent topics, newest first (mid-term memory):",
-      ...mem.threads.map((t) => `- ${t.title} (${t.updated_at.slice(0, 10)}): ${t.summary}${t.loose_end ? ` Loose end: ${t.loose_end}` : ""}`),
+      ...mem.threads.map((t) => `- ${t.title} (${t.updated_at.slice(0, 10)}): ${t.summary}${t.loose_end ? ` Loose end${t.chat_id ? ` [${t.chat_id}]` : ""}: ${t.loose_end}` : ""}`),
     );
   }
+  if (mem.reminders?.length) lines.push("", "Reminders still to come (change or delete them with set_reminder and the id):", ...mem.reminders.map((r) => `- ${r}`));
+  if (mem.brief?.length) lines.push("", "What the Home brief shows the user now (fix it with update_home):", ...mem.brief.map((b) => `- ${b}`));
   return lines.join("\n");
 }

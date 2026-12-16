@@ -66,7 +66,7 @@ async function accessToken(sa: ServiceAccount) {
 }
 
 /**
- * Sends to every phone of this person. Respects Pause and quiet hours unless urgent (approvals, reminders they set).
+ * Sends to every phone and PC of this person, or only those of one kind ([to]). Respects Pause and quiet hours unless urgent (approvals, reminders they set).
  * Never throws: a failed notification mustn't break a chat.
  */
 export async function notify(
@@ -74,7 +74,7 @@ export async function notify(
   title: string,
   body: string,
   data: Record<string, string> = {},
-  opts: { urgent?: boolean } = {},
+  opts: { urgent?: boolean; to?: "phone" | "pc" } = {},
 ) {
   const sa = account;
   try {
@@ -83,8 +83,8 @@ export async function notify(
       sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${userId}`,
     ]);
     if (!opts.urgent && (s.paused || inQuietHours(s, u?.tz_offset_min ?? null))) return;
-    pcNotify(userId, { ...data, title, body: body.slice(0, 240) }); // PC apps get it over their link, no Firebase needed
-    if (!sa) return;
+    if (opts.to !== "phone") pcNotify(userId, { ...data, title, body: body.slice(0, 240) }); // PC apps get it over their link, no Firebase needed
+    if (!sa || opts.to === "pc") return;
     const channel_id = s.sounds ? "duou" : "duou_quiet"; // both made by the app's MainActivity
     const tokens = (await sql()<{ token: string }[]>`select token from devices where user_id = ${userId}`).map((d) => d.token);
     if (!tokens.length) return;

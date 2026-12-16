@@ -259,16 +259,26 @@ class DuouApi {
 
 
   /// A thread's turns, where its commands run (cloud or pc), and whether a turn is still running there.
-  Future<({List<PastTurn> turns, String where, bool busy})> history(String chatId) async {
+  /// Mid-turn, also the message it's on ([prompt]) and the approvals it waits for.
+  Future<({List<PastTurn> turns, String where, bool busy, String prompt, List<ApprovalEvent> approvals})> history(String chatId) async {
     final r = await _call('GET', '/chats/$chatId');
-    return (where: _s(r['where']).isEmpty ? 'cloud' : _s(r['where']), busy: r['busy'] == true, turns: [
+    return (
+      where: _s(r['where']).isEmpty ? 'cloud' : _s(r['where']),
+      busy: r['busy'] == true,
+      prompt: _s(r['prompt']),
+      approvals: [
+        for (final a in (r['approvals'] as List? ?? const []).cast<Map<String, dynamic>>())
+          ApprovalEvent(_s(a['id']), _s(a['title']), _s(a['detail']), chatId: chatId),
+      ],
+      turns: [
       for (final t in (r['turns'] as List).cast<Map<String, dynamic>>())
         (
           prompt: _s(t['prompt']),
           answer: t['answer'] is Map<String, dynamic> ? answerFromJson(t['answer'] as Map<String, dynamic>) : null,
           steps: [for (final s in (t['steps'] as List? ?? const [])) '$s'],
         ),
-    ]);
+      ],
+    );
   }
 
   Future<HomeData> home() async {
@@ -384,8 +394,12 @@ class DuouApi {
   /// Set by the PC app: what clicking a notification opens.
   void Function(Map<String, dynamic> data)? onNotificationTap;
 
+  /// Set by the PC app: whether its window is in front, where a finished reply is already seen.
+  Future<bool> Function()? inFront;
+
   /// A notification on the PC's desktop, through notify-send (the phone gets its own through Firebase).
   Future<void> _notify(Map<String, dynamic> e) async {
+    if (e['kind'] == 'done' && await (inFront?.call() ?? Future.value(false))) return;
     final icon = '${File(Platform.resolvedExecutable).parent.path}/data/icon.png';
     // The body may be shown as markup.
     String plain(Object? s) => '${s ?? ''}'.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

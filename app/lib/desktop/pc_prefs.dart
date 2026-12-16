@@ -71,6 +71,9 @@ class PcPrefs extends ChangeNotifier with WindowListener, t.TrayListener {
     await windowManager.focus();
   }
 
+  /// Whether the window is up and focused, where a finished reply is already seen.
+  Future<bool> inFront() async => await windowManager.isVisible() && await windowManager.isFocused();
+
   /// The close button: to the tray when that's on, else really closes.
   Future<void> close() => tray ? windowManager.hide() : windowManager.destroy();
 

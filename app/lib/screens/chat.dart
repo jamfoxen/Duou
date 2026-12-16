@@ -10,6 +10,7 @@ import '../ai/block_view.dart';
 import '../ai/blocks.dart';
 import '../components.dart';
 import '../mascot.dart';
+import '../paste.dart';
 import '../phone.dart';
 import '../sound.dart';
 import '../state.dart';
@@ -62,6 +63,10 @@ class _Turn {
 /// A chat swiped away while Duou was still on it: it keeps running, and Home brings it back.
 final parked = ValueNotifier<ChatSession?>(null);
 
+/// Chats Duou is working on, by id: a screen that opens one (from the sidebar over Settings, say) shows that same
+/// session, with its message, steps and approvals, instead of a blank wait.
+final _running = <String, ChatSession>{};
+
 /// One chat's turns and its running request. Lives apart from the screen, so swiping the chat
 /// away doesn't stop it.
 class ChatSession extends ChangeNotifier {
@@ -74,8 +79,20 @@ class ChatSession extends ChangeNotifier {
   String? where = 'cloud';
   bool busy = false;
 
-  /// On screen: beeps only play then.
-  bool visible = false;
+  /// How many screens show it; beeps only play while one does.
+  int views = 0;
+  bool get visible => views > 0;
+
+  void _setBusy(bool b) {
+    busy = b;
+    final id = chatId;
+    if (id == null) return;
+    if (b) {
+      _running[id] = this;
+    } else if (identical(_running[id], this)) {
+      _running.remove(id);
+    }
+  }
 
   /// What Home says about it while parked.
   String get status {
@@ -90,7 +107,7 @@ class ChatSession extends ChangeNotifier {
 
   Future<void> send(String prompt, List<Picked> attachments) async {
     final t = _Turn(prompt, attachments);
-    busy = true;
+    _setBusy(true);
     turns.add(t);
     _changed();
     try {
@@ -99,6 +116,7 @@ class ChatSession extends ChangeNotifier {
           case ChatStarted(chatId: final id, where: final w):
             chatId = id ?? chatId;
             where = w;
+            _setBusy(true); // a new chat has its id now
           case StepEvent(:final label, :final code):
             t.steps.add(StepData(t.elapsed, label, kind: StepKind.done));
             if (code != null) t.codes.add('\$ $code');
@@ -120,7 +138,7 @@ class ChatSession extends ChangeNotifier {
     }
     if (t.working && chatId != null && where != 'temp') await _catchUp(t);
     if (t.working) t.error = 'Lost the connection to the server.';
-    busy = false;
+    _setBusy(false);
     _changed();
   }
 
@@ -154,11 +172,11 @@ class ChatSession extends ChangeNotifier {
     }
   }
 
-  /// Opened while a turn this screen didn't send still runs (from the sidebar, say): show Duou working, then the
-  /// turns saved after the first [known] once the server is done.
-  Future<void> resume(int known) async {
-    final t = _Turn('', const []);
-    busy = true;
+  /// Opened while a turn sent from elsewhere still runs (another device, or this app before it restarted): show
+  /// [prompt] with Duou working and any approval it waits for, then the turns saved after the first [known].
+  Future<void> resume(int known, String prompt, List<ApprovalEvent> approvals) async {
+    final t = _Turn(prompt, const [])..approvals.addAll(approvals);
+    _setBusy(true);
     turns.add(t);
     _changed();
     // Same pace and limit as _catchUp.
@@ -166,7 +184,15 @@ class ChatSession extends ChangeNotifier {
       await Future<void>.delayed(const Duration(seconds: 3));
       try {
         final h = await ai.history(chatId!);
-        if (h.busy) continue;
+        if (h.busy) {
+          // New approvals show up; answered ones stay, marked as answered on their card.
+          final seen = {for (final a in t.approvals) a.id};
+          if (h.approvals.any((a) => !seen.contains(a.id))) {
+            t.approvals.addAll(h.approvals.where((a) => !seen.contains(a.id)));
+            _changed();
+          }
+          continue;
+        }
         turns
           ..remove(t)
           ..addAll(h.turns.skip(known).map(_Turn.past));
@@ -176,7 +202,7 @@ class ChatSession extends ChangeNotifier {
       }
     }
     if (t.working) t.error = 'Lost the connection to the server.';
-    busy = false;
+    _setBusy(false);
     _changed();
   }
 
@@ -236,10 +262,10 @@ class _ChatScreenState extends State<ChatScreen> {
     _focus.addListener(() => setState(() {}));
     // The parked chat, when that's the one being opened (from Home, a notification or the history).
     final p = parked.value;
-    final resumed = widget.session ?? (p != null && widget.chatId != null && p.chatId == widget.chatId ? p : null);
+    final resumed = widget.session ?? (widget.chatId == null ? null : _running[widget.chatId]);
     if (identical(resumed, p)) parked.value = null;
     _s = (resumed ?? ChatSession(widget.chatId))
-      ..visible = true
+      ..views += 1
       ..addListener(_changed);
     if (resumed != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(_scroll.position.maxScrollExtent) : null);
@@ -251,7 +277,7 @@ class _ChatScreenState extends State<ChatScreen> {
           _turns.insertAll(0, past.turns.map(_Turn.past)); // before a prompt sent meanwhile
           _s.where = past.where;
         });
-        if (past.busy && !_s.busy) _s.resume(past.turns.length).ignore();
+        if (past.busy && !_s.busy) _s.resume(past.turns.length, past.prompt, past.approvals).ignore();
         WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(_scroll.position.maxScrollExtent) : null);
       }, onError: (Object e) => mounted ? toast(context, '$e') : null);
     }
@@ -269,9 +295,9 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     _s
       ..removeListener(_changed)
-      ..visible = false;
+      ..views -= 1;
     // Swiped away mid-task: it carries on, and Home can bring it back.
-    if (!_closing && _s.busy) parked.value = _s;
+    if (!_closing && _s.busy && !_s.visible) parked.value = _s;
     _input.dispose();
     _focus.dispose();
     _scroll.dispose();
@@ -303,6 +329,14 @@ class _ChatScreenState extends State<ChatScreen> {
     _input.clear();
     _pending.clear();
     final sending = _s.send(prompt, attachments);
+    _scrollToLatest();
+    await sending;
+  }
+
+  /// Sends a failed message again, in place of the failed try.
+  Future<void> _retry(_Turn t) async {
+    setState(() => _turns.remove(t));
+    final sending = _s.send(t.prompt, t.attachments);
     _scrollToLatest();
     await sending;
   }
@@ -354,8 +388,11 @@ class _ChatScreenState extends State<ChatScreen> {
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
       child: PopScope(
         child: Scaffold(
-          backgroundColor: C.panel,
-          body: Stack(
+          // White under the keyboard: swiping it away uncovers that strip a frame before the chat grows back into it.
+          backgroundColor: C.surface,
+          body: ColoredBox(
+            color: C.panel,
+            child: Stack(
             children: [
               Positioned(
                 // At night a wider, flatter hill, so the chat column stays on it right to its edges.
@@ -446,13 +483,14 @@ class _ChatScreenState extends State<ChatScreen> {
                               ],
                             ),
                           ),
-                        Composer(controller: _input, focus: _focus, onSend: _send, onAttach: _attach, busy: _busy),
+                        Composer(controller: _input, focus: _focus, onSend: _send, onAttach: _attach, onFiles: (f) => setState(() => _pending.addAll(f)), busy: _busy),
                       ],
                     ),
                   ),
                 ],
               ),
             ],
+          ),
           ),
         ),
       ),
@@ -553,6 +591,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     Expanded(
                       child: Text(error, style: body(15, weight: FontWeight.w600)),
                     ),
+                    if (identical(t, _turns.last) && !_busy && t.prompt.isNotEmpty)
+                      TextButton(onPressed: () => _retry(t), child: const Text('Try again')),
                   ],
                 ),
               ),
@@ -647,7 +687,7 @@ class _RoundButton extends StatelessWidget {
 class _AttachSheet extends StatelessWidget {
   const _AttachSheet();
 
-  static String _size(int bytes) => bytes > 1 << 20 ? '${(bytes / (1 << 20)).toStringAsFixed(1)} MB' : '${(bytes / 1024).ceil()} KB';
+  static String _size(int bytes) => sizeText(bytes);
 
   // Photos are shrunk on the phone: plenty for Claude to read, and small enough to send.
   static Future<Picked> _photo(XFile f) async {

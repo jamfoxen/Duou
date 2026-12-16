@@ -103,7 +103,11 @@ export async function ownsChat(userId: string, chatId: string) {
 
 export interface Memory {
   facts: string[];
-  threads: { title: string; summary: string; loose_end: string | null; updated_at: string; kept: boolean }[];
+  threads: { chat_id?: string; title: string; summary: string; loose_end: string | null; updated_at: string; kept: boolean }[];
+  /** Reminders still to come, one line each with its id. */
+  reminders?: string[];
+  /** What the Home brief shows now. */
+  brief?: string[];
   /** Topics of Duou's own know-how; the methods themselves are read with recall_know_how. */
   know_how?: string[];
   /** Placeholder names of the user's saved secrets, like passwords.tamo.password; never the values. */
@@ -118,15 +122,23 @@ export interface Memory {
 
 /** What goes into each turn's system message. Threads older than a month fade unless kept. */
 export async function memory(userId: string): Promise<Memory> {
-  const [facts, threads, know] = await Promise.all([
+  const [facts, threads, know, reminders, [me]] = await Promise.all([
     sql()<{ text: string }[]>`select text from facts where user_id = ${userId} order by created_at desc limit 80`,
     sql()<Memory["threads"]>`
-      select title, summary, loose_end, updated_at::text, kept from threads
+      select chat_id, title, summary, loose_end, updated_at::text, kept from threads
       where user_id = ${userId} and (kept or updated_at > now() - interval '30 days')
       order by updated_at desc limit 12`,
     sql()<{ topic: string }[]>`select topic from know_how where user_id = ${userId} order by updated_at desc limit 100`,
+    sql()<{ id: string; at: Date; title: string }[]>`select id, at, title from reminders where user_id = ${userId} and not sent order by at limit 30`,
+    sql()<{ brief: { text: string }[] | null }[]>`select brief from users where id = ${userId}`,
   ]);
-  return { facts: facts.map((f) => f.text), threads, know_how: know.map((k) => k.topic) };
+  return {
+    facts: facts.map((f) => f.text),
+    threads,
+    know_how: know.map((k) => k.topic),
+    reminders: reminders.map((r) => `${r.id}: ${r.at.toISOString().slice(0, 16)} UTC, ${r.title}`),
+    brief: (me?.brief ?? []).map((b) => b.text),
+  };
 }
 
 /** Minutes since midnight in the user's local time, from the offset their phone last sent. */
