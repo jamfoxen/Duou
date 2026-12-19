@@ -25,9 +25,10 @@ const _forms = {
     ('phone', 'Phone for the courier', false),
     ('notes', 'Notes for the courier', false),
   ],
+  'keys': [('value', 'Key or token', true), ('notes', 'What it\'s for', false)],
 };
 
-/// Settings → Billing, Passwords and Addresses. The server keeps them encrypted, and models only ever see
+/// Settings → Billing, Passwords, Addresses and API keys. The server keeps them encrypted, and models only ever see
 /// placeholders like &passwords.tamo.password&, filled in when a tool runs.
 class SecretsSections extends StatefulWidget {
   const SecretsSections({super.key});
@@ -53,6 +54,8 @@ class _SecretsSectionsState extends State<SecretsSections> {
         _card(snap, 'passwords', 'Add a login', Icons.key_rounded),
         const SectionTitle('Addresses', sub: 'Places like home or work, for deliveries and bookings. Kept from me like the rest.'),
         _card(snap, 'addresses', 'Add an address', Icons.home_rounded),
+        const SectionTitle('API keys', sub: 'Keys and tokens I can use in commands, like a GitHub token. I never see them.'),
+        _card(snap, 'keys', 'Add a key', Icons.vpn_key_rounded),
       ],
     ),
   );
@@ -92,6 +95,7 @@ class _SecretsSectionsState extends State<SecretsSections> {
             switch (kind) {
               'billing' => 'Name it, like Visa',
               'addresses' => 'Name it, like Home',
+              'keys' => 'Name it, like GitHub',
               _ => 'Name it, like Tamo',
             },
             false,

@@ -12,7 +12,7 @@ import { draftMail, listAccounts, muteSender, previewSend, readMail, searchMail,
 import { watcherLines, watchTool } from "./watch.ts";
 import { secretFields, secretsVault, slug } from "./secrets.ts";
 import { logIn } from "./login.ts";
-import { fill, locationVault, mergeVaults, scrub, type Vault } from "./vault.ts";
+import { fill, locationVault, mergeVaults, scrub, withCards, type Vault } from "./vault.ts";
 
 import { computerAgent, computerTool, describe, pcOpen, devicesTool, parseDevice, pcBash, releaseComputers, startComputer, whereText, type Device } from "./link.ts";
 
@@ -305,7 +305,8 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     // Know-how is kept, so it stays in placeholders: a filled-in value would outlive the turn it was hidden in.
     if (call.name === "email" && mailBlocked)
       return { id: call.id, text: "Email is kept from GPT in Settings → Advanced. Tell the user to ask in a chat that runs on Claude.", error: true };
-    const filled = call.name === "save_know_how" ? call : { ...call, input: fill(call.input, call.name === "show_answer" ? shown : usable()) };
+    // Watchers are kept too, and fill their placeholders each time they run.
+    const filled = call.name === "save_know_how" || call.name === "watch" ? call : { ...call, input: fill(call.input, call.name === "show_answer" ? shown : usable()) };
     if (call.name === "show_answer") out.answer = filled.input as Record<string, unknown>;
     // Steps show the command run, so they get scrubbed too: a filled-in password mustn't show in the chat.
     const r = await runTool(client, user, chat.id, filled, send, signal, (l, c) => step(scrub(l, vault), c && scrub(c, vault)), parseDevice(req.context?.device), chat.where);
@@ -664,18 +665,6 @@ export async function isComplex(client: Anthropic, message: string, owner = fals
   }
 }
 
-/** The vault tools may fill from: saved cards only once pay approved them, and login passwords never (log_in types those). */
-export const withCards = (vault: Vault, paid: Set<string>): Vault => ({
-  values: new Map(
-    [...vault.values].filter(([k]) => {
-      const [kind, label, field] = k.split(".");
-      if (kind === "billing") return paid.has(label!);
-      return kind !== "passwords" || field === "site" || field === "username";
-    }),
-  ),
-  near: vault.near,
-});
-
 /** What a payment needs: go ahead, ask the user, or refuse. The limit is in euros, so other currencies always ask. */
 export function payDecision(amount: number, currency: string, rule: string, limit: number): "go" | "ask" | "never" {
   if (rule === "never") return "never";
@@ -805,7 +794,7 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
   if (mem.secrets?.length)
     lines.push(
       "",
-      "The user's saved secrets, kept from you. Write the placeholder in a tool call and the real value is filled in; tool results show the placeholder again. Billing ones stay empty until the pay tool approves that purchase. Login passwords are never filled in anywhere: log in with the log_in tool, which types them on the login's own website only. Never put them in know-how as values (placeholders are fine), and never ask the user to type a secret in chat that is saved here:",
+      "The user's saved secrets, kept from you. Write the placeholder in a tool call and the real value is filled in; tool results show the placeholder again. Billing ones stay empty until the pay tool approves that purchase. API keys (&keys.<name>.value&) fill in anywhere, watcher commands included; never print one or put it in an answer. Login passwords are never filled in anywhere: log in with the log_in tool, which types them on the login's own website only. Never put them in know-how as values (placeholders are fine), and never ask the user to type a secret in chat that is saved here:",
       ...mem.secrets.map((k) => `- &${k}&`),
     );
   if (mem.watchers?.length) lines.push("", "Your watchers and scheduled tasks (change or stop them with the watch tool and the id):", ...mem.watchers.map((w) => `- ${w}`));

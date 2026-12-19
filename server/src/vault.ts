@@ -56,3 +56,15 @@ export function scrub(text: string, vault: Vault): string {
   for (const [re, tag] of vault.near) out = out.replace(re, tag);
   return out;
 }
+
+/** The vault tools may fill from: saved cards only once pay approved them, and login passwords never (log_in types those). */
+export const withCards = (vault: Vault, paid: Set<string>): Vault => ({
+  values: new Map(
+    [...vault.values].filter(([k]) => {
+      const [kind, label, field] = k.split(".");
+      if (kind === "billing") return paid.has(label!);
+      return kind !== "passwords" || field === "site" || field === "username";
+    }),
+  ),
+  near: vault.near,
+});

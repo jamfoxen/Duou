@@ -307,7 +307,7 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
       if (method === "GET") return json(res, 200, { secrets: await listSecrets(user.id) });
       const b = await readJson(req);
       const kind = b.kind as Kind, label = slug(str(b.label) ?? "");
-      if (!KINDS.includes(kind) || !label) return json(res, 400, { error: "kind (billing, passwords or addresses) and label are required" });
+      if (!KINDS.includes(kind) || !label) return json(res, 400, { error: "kind (billing, passwords, addresses or keys) and label are required" });
       if (method === "DELETE") {
         await deleteSecret(user.id, kind, label);
         return json(res, 200, { ok: true });

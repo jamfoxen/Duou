@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachmentBlocks, closeDangling, contextText, costCents, decide, payDecision, phoneDone, stepLabel, withCards } from "./chat.ts";
-import { fill, makeVault } from "./vault.ts";
+import { attachmentBlocks, closeDangling, contextText, costCents, decide, payDecision, phoneDone, stepLabel } from "./chat.ts";
+import { fill, makeVault, scrub, withCards } from "./vault.ts";
 import { DEFAULT_SETTINGS } from "./db.ts";
 
 test("step labels read like the trail", () => {
@@ -123,4 +123,10 @@ test("leading commands are read in any order, and only at the start", async () =
   assert.equal(a.rest, "open Spotify");
   assert.equal(leadingCommands("/temporary thing").found.size, 0);
   assert.equal(leadingCommands("open /temp please").rest, "open /temp please");
+});
+
+test("API keys fill in any tool and are scrubbed from what comes back", () => {
+  const v = makeVault({ keys: { github: { value: "ghp_secret123", notes: "repo access" } } });
+  assert.equal(fill("curl -H 'Authorization: &keys.github.value&'", withCards(v, new Set())), "curl -H 'Authorization: ghp_secret123'");
+  assert.equal(scrub("token ghp_secret123 ok", v), "token &keys.github.value& ok");
 });

@@ -6,10 +6,11 @@ import { isOwner } from "./auth.ts";
 import { sql, type User } from "./db.ts";
 import { alertChat, notify } from "./push.ts";
 import { logIn, type LoginInput } from "./login.ts";
-import { secretFields, slug } from "./secrets.ts";
+import { secretFields, secretsVault, slug } from "./secrets.ts";
 import { pcCheck } from "./link.ts";
 import { bash } from "./sandbox.ts";
 import { smallJson } from "./small.ts";
+import { fill, makeVault, scrub, withCards } from "./vault.ts";
 
 export interface Watcher {
   id: string;
@@ -157,13 +158,17 @@ export async function runWatcher(client: Anthropic, w: Watcher, runTurn: RunTurn
     await alert(w, headline || "I couldn't finish this one. Open the chat to see how far I got.", chatId);
     alerted = true;
   } else {
-    let r = w.on_pc ? await pcCheck(w.user_id, w.run, 120) : await bash(w.user_id, w.run, 120);
+    // The command is saved with placeholders like &keys.github.value&: fill them only to run it, and hide them in what it prints.
+    const vault = withCards(await secretsVault(w.user_id).catch(() => makeVault({})), new Set());
+    const run = fill(w.run, vault) as string;
+    let r = w.on_pc ? await pcCheck(w.user_id, run, 120) : await bash(w.user_id, run, 120);
     // Failed with a saved login to use: the session likely expired. Sign in again and run it once more.
     if (r && "code" in r && r.code !== 0 && w.relogin) {
       const login = await savedLogin(w.user_id, w.relogin.login);
       const l = login ? await logIn(w.user_id, login, w.relogin) : { text: `The saved login ${w.relogin.login} is gone.`, error: true };
-      r = l.error ? { code: 1, output: `Signing in again failed: ${l.text}` } : await bash(w.user_id, w.run, 120);
+      r = l.error ? { code: 1, output: `Signing in again failed: ${l.text}` } : await bash(w.user_id, run, 120);
     }
+    if (r) r = "ok" in r ? { ...r, text: scrub(r.text, vault) } : { ...r, output: scrub(r.output, vault) };
     // The PC is off or Duou is closed there: nothing to judge, try again next time.
     if (!r) return void (await sql()`update watchers set next_at = now() + make_interval(mins => ${w.every_min}) where id = ${w.id}`);
     if ("ok" in r ? !r.ok : r.code !== 0) failed = "ok" in r ? r.text.slice(-300) : `exit ${r.code}: ${r.output.slice(-300)}`;
