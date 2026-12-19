@@ -359,6 +359,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       ),
                               ),
                               RowTile(
+                                title: 'Add something to remember',
+                                titleColor: C.cobalt,
+                                onTap: () => showModalBottomSheet(
+                                  context: context,
+                                  isScrollControlled: true,
+                                  backgroundColor: C.surface,
+                                  builder: (_) => FieldsSheet(
+                                    title: 'Remember for good',
+                                    note: 'Not secret: I see this in every chat. Wallet addresses, sizes, IDs. Keys and passwords go in Secrets.',
+                                    fields: const [('text', 'Like: my BTC wallet is bc1q…', false)],
+                                    onSave: (v) async {
+                                      final t = v['text'];
+                                      if (t == null) throw Exception('Write something to remember.');
+                                      await app.remember(t);
+                                    },
+                                  ),
+                                ),
+                              ),
+                              RowTile(
                                 title: 'On my mind',
                                 subtitle: '${app.threads.length} recent topics, kept about a month',
                                 trailing: chevron,
