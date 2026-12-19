@@ -647,8 +647,19 @@ async function saveTurn(user: User, chatId: string, prompt: string, answer: Reco
   });
 }
 
-/** Haiku (or GPT, per Settings → Advanced) decides whether a new chat needs Opus. Any failure means no: Sonnet handles it. */
+/** The obvious cases without a model call: true needs Opus, false is Sonnet, null asks the small model. */
+export function quickRoute(message: string): boolean | null {
+  const m = message.trim().toLowerCase();
+  const heavy = /\b(research (the|how|what|which|into|options|best|ways)|reverse[- ]engineer|debug|refactor|implement|build (me )?(an?|the) (app|site|website|script|bot|tool)|write (me )?(an?|the) (app|script|program|bot)|compare .{0,40}\b(across|between)\b|step[- ]by[- ]step plan|itinerary)\b/;
+  if (heavy.test(m) || m.includes("```") || /\n\s*at .+:\d+/.test(message)) return true; // asks for big work, or pastes code or a stack trace
+  if (m.length < 120 && !/\b(code|script|plan|why)\b/.test(m)) return false; // short and plain: a lookup, reminder or chat
+  return null;
+}
+
+/** Rules first (quickRoute), then Haiku (or GPT, per Settings → Advanced) for the unclear ones. Any failure means no: Sonnet handles it. */
 export async function isComplex(client: Anthropic, message: string, owner = false) {
+  const quick = quickRoute(message);
+  if (quick !== null) return quick;
   try {
     const text = await smallJson(client, "routing", {
       maxTokens: 64,

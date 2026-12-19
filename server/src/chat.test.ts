@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachmentBlocks, closeDangling, contextText, costCents, decide, payDecision, phoneDone, stepLabel } from "./chat.ts";
+import { attachmentBlocks, closeDangling, contextText, costCents, decide, payDecision, phoneDone, quickRoute, stepLabel } from "./chat.ts";
 import { fill, makeVault, scrub, withCards } from "./vault.ts";
 import { DEFAULT_SETTINGS } from "./db.ts";
 
@@ -129,4 +129,12 @@ test("API keys fill in any tool and are scrubbed from what comes back", () => {
   const v = makeVault({ keys: { github: { value: "ghp_secret123", notes: "repo access" } } });
   assert.equal(fill("curl -H 'Authorization: &keys.github.value&'", withCards(v, new Set())), "curl -H 'Authorization: ghp_secret123'");
   assert.equal(scrub("token ghp_secret123 ok", v), "token &keys.github.value& ok");
+});
+
+test("routing decides the obvious cases without a model", () => {
+  assert.equal(quickRoute("remind me to call mom at 6"), false);
+  assert.equal(quickRoute("what's the weather tomorrow?"), false);
+  assert.equal(quickRoute("research the best e-bikes under 1500 eur and compare them"), true);
+  assert.equal(quickRoute("why does this crash?\n```js\nfoo()\n```"), true);
+  assert.equal(quickRoute("can you look at my week and tell me where I could fit two gym sessions, given that I have school until 3 most days and tutoring on tuesdays"), null);
 });
